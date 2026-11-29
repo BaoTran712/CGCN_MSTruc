@@ -16,6 +16,7 @@ interface DossierContextValue {
   loadError: string | null;
   pendingCount: number;
   myDossierCount: number;
+  archivedCount: number;
   reloadAll: () => Promise<void>;
   saveDraft: (draft: Application, user: User) => Promise<Application>;
   submitDossier: (dossier: Application, user: User) => Promise<Application>;
@@ -224,7 +225,15 @@ export const DossierProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [dossiers]
   );
 
-  const myDossierCount = dossiers.length;
+  const archivedCount = useMemo(
+    () => dossiers.filter((d) => normalizeStatus(d.status) === 'SIGNED_ARCHIVED').length,
+    [dossiers]
+  );
+
+  const myDossierCount = useMemo(
+    () => dossiers.filter((d) => normalizeStatus(d.status) !== 'SIGNED_ARCHIVED').length,
+    [dossiers]
+  );
 
   const value = useMemo(
     () => ({
@@ -235,6 +244,7 @@ export const DossierProvider: React.FC<{ children: React.ReactNode }> = ({ child
       loadError,
       pendingCount,
       myDossierCount,
+      archivedCount,
       reloadAll,
       saveDraft,
       submitDossier,
@@ -255,6 +265,7 @@ export const DossierProvider: React.FC<{ children: React.ReactNode }> = ({ child
       loadError,
       pendingCount,
       myDossierCount,
+      archivedCount,
       reloadAll,
       saveDraft,
       submitDossier,

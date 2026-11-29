@@ -20,6 +20,7 @@ import {
   CreateDossierView,
   MyDossiersView,
   ReviewQueueView,
+  ArchivedDossiersView,
   DossierDetailView,
   LoginPage,
 } from './pages';
@@ -35,6 +36,7 @@ function AppContent() {
     reloadAll,
     pendingCount,
     myDossierCount,
+    archivedCount,
     saveDraft,
     submitDossier,
     resubmitDossier,
@@ -248,6 +250,7 @@ function AppContent() {
       currentUser={currentUser}
       pendingCount={pendingCount}
       myDossierCount={myDossierCount}
+      archivedCount={archivedCount}
       dossiers={dossiers}
       onSelectDossier={(d) => {
         setEditingDossier(null);
@@ -323,6 +326,15 @@ function AppContent() {
               currentUser={currentUser}
               onSelectDossier={(d) => setSelectedDossier(d)}
               onEditDraft={handleEditDraft}
+              onNavigate={setActiveTab}
+            />
+          )}
+
+          {activeTab === 'archived_dossiers' && (
+            <ArchivedDossiersView
+              dossiers={dossiers}
+              currentUser={currentUser}
+              onSelectDossier={(d) => setSelectedDossier(d)}
               onNavigate={setActiveTab}
             />
           )}

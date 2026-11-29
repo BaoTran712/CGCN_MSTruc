@@ -11,6 +11,7 @@ interface MainLayoutProps {
   currentUser: User;
   pendingCount: number;
   myDossierCount: number;
+  archivedCount?: number;
   dossiers?: Application[];
   onSelectDossier?: (dossier: Application) => void;
   onSignOut: () => void;
@@ -23,6 +24,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   currentUser,
   pendingCount,
   myDossierCount,
+  archivedCount = 0,
   dossiers = [],
   onSelectDossier,
   onSignOut,
@@ -42,6 +44,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           currentUser={currentUser}
           pendingCount={pendingCount}
           myDossierCount={myDossierCount}
+          archivedCount={archivedCount}
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
           onSignOut={onSignOut}

@@ -128,6 +128,32 @@ export function getStatusMeta(status: DossierStatus | string): StatusMeta {
   return STATUS_MAP[norm] || STATUS_MAP.SUBMITTED;
 }
 
+export function isReturnedForSignedReupload(dossier?: any): boolean {
+  if (!dossier) return false;
+  if (normalizeStatus(dossier.status) !== 'VALIDATED') return false;
+  const logs = Array.isArray(dossier.timeline_logs || dossier.timelineLogs)
+    ? dossier.timeline_logs || dossier.timelineLogs
+    : [];
+  const lastLog = logs[logs.length - 1];
+  return Boolean(lastLog && String(lastLog.title || '').includes('tải lại bản ký'));
+}
+
+export function getReturnedSignedReuploadNote(dossier?: any): string {
+  if (!isReturnedForSignedReupload(dossier)) return '';
+  const logs = Array.isArray(dossier.timeline_logs || dossier.timelineLogs)
+    ? dossier.timeline_logs || dossier.timelineLogs
+    : [];
+  const lastLog = logs[logs.length - 1];
+  return (
+    lastLog?.note ||
+    dossier.revision_note ||
+    dossier.revisionNote ||
+    dossier.review_notes ||
+    dossier.reviewNotes ||
+    ''
+  );
+}
+
 /**
  * Chuyển đổi an toàn ngày tháng sang định dạng tiếng Việt (DD/MM/YYYY).
  * Tuyệt đối không bao giờ hiển thị "Invalid Date" nếu dữ liệu bị thiếu hoặc null.

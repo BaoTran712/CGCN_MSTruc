@@ -9,6 +9,7 @@ import { Dossier, UserProfile, ActiveNavTab } from '../types';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { generateAndDownloadPdf } from '../utils/pdfExport';
 import { normalizeStatus } from '../services/workflowEngine';
+import { isReturnedForSignedReupload } from '../utils/statusHelpers';
 
 interface ReviewQueueViewProps {
   dossiers: Dossier[];
@@ -24,7 +25,9 @@ export const ReviewQueueView: React.FC<ReviewQueueViewProps> = ({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTabFilter, setActiveTabFilter] = useState<string>('all');
-  const safeDossiers = Array.isArray(dossiers) ? dossiers : [];
+  const safeDossiers = (Array.isArray(dossiers) ? dossiers : []).filter(
+    (d) => normalizeStatus(d.status) !== 'SIGNED_ARCHIVED'
+  );
 
   const filtered = safeDossiers.filter((d) => {
     const matchSearch =
@@ -36,13 +39,13 @@ export const ReviewQueueView: React.FC<ReviewQueueViewProps> = ({
     if (!matchSearch) return false;
 
     const norm = normalizeStatus(d.status);
+    const returnedReupload = isReturnedForSignedReupload(d);
     if (activeTabFilter === 'all') return true;
     if (activeTabFilter === 'submitted') return norm === 'SUBMITTED';
-    if (activeTabFilter === 'revision') return norm === 'RETURNED_FOR_REVISION';
-    if (activeTabFilter === 'validated') return norm === 'VALIDATED';
+    if (activeTabFilter === 'revision') return norm === 'RETURNED_FOR_REVISION' || returnedReupload;
+    if (activeTabFilter === 'validated') return norm === 'VALIDATED' && !returnedReupload;
     if (activeTabFilter === 'pending_signed') return norm === 'PENDING_SIGNED_REVIEW';
     if (activeTabFilter === 'waiting_rector') return norm === 'WAITING_RECTOR_SIGNATURE';
-    if (activeTabFilter === 'signed_archived') return norm === 'SIGNED_ARCHIVED';
 
     return true;
   });
@@ -92,7 +95,6 @@ export const ReviewQueueView: React.FC<ReviewQueueViewProps> = ({
               { id: 'validated', label: 'Đã hợp lệ' },
               { id: 'pending_signed', label: `Duyệt bản ký (${pendingSignedCount})` },
               { id: 'waiting_rector', label: `Chờ ký HT (${waitingRectorCount})` },
-              { id: 'signed_archived', label: 'Lưu trữ' },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -185,7 +187,7 @@ export const ReviewQueueView: React.FC<ReviewQueueViewProps> = ({
                               </span>
                             );
                           }
-                          return <StatusBadge status={d.status} />;
+                          return <StatusBadge status={d.status} dossier={d} />;
                         })()}
                       </td>
                       <td className="py-3 px-4 text-center whitespace-nowrap">

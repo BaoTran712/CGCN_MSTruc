@@ -81,17 +81,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          {!isManager ? (
-            <button
-              type="button"
-              onClick={() => onNavigate('create_dossier')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl shadow-2xs transition-all cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Tạo hồ sơ mới</span>
-            </button>
-          ) : (
+        {isManager && (
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => onNavigate('pending_approval')}
@@ -100,8 +91,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <Clock className="w-3.5 h-3.5" />
               <span>Xử lý hồ sơ chờ duyệt</span>
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* ── Minimalist Metric Cards Grid ── */}
@@ -243,16 +234,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
                     <p className="font-bold text-slate-800 text-sm">Chưa có hồ sơ nào được ghi nhận</p>
                     <p className="text-xs text-slate-400 max-w-sm mx-auto mt-1 leading-relaxed">
-                      Bấm nút "Tạo hồ sơ mới" để bắt đầu quy trình chuyển giao công nghệ Mẫu 1a & 2a.
+                      Vào mục "Biểu mẫu chuẩn" để chọn biểu mẫu và bắt đầu quy trình chuyển giao công nghệ.
                     </p>
                     {!isManager && (
                       <button
                         type="button"
-                        onClick={() => onNavigate('create_dossier')}
+                        onClick={() => onNavigate('templates')}
                         className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-800 hover:bg-blue-900 rounded-xl shadow-xs transition-colors mt-4 cursor-pointer"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Tạo hồ sơ ngay</span>
+                        <span>Mở Biểu mẫu chuẩn</span>
                       </button>
                     )}
                   </td>
@@ -295,7 +285,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </td>
 
                       <td className="py-4 px-6 whitespace-nowrap">
-                        <StatusBadge status={d.status} />
+                        <StatusBadge status={d.status} dossier={d} />
                       </td>
 
                       <td className="py-4 px-6 text-right whitespace-nowrap">

@@ -389,4 +389,5 @@ export type ActiveNavTab =
   | 'templates'
   | 'create_dossier'
   | 'my_dossiers'
+  | 'archived_dossiers'
   | 'pending_approval';

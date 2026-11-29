@@ -5,7 +5,6 @@ import {
   Edit,
   FileText,
   AlertCircle,
-  Plus,
   Download,
 } from 'lucide-react';
 import { Dossier, UserProfile, ActiveNavTab } from '../types';
@@ -13,7 +12,7 @@ import { StatusBadge } from '../components/common/StatusBadge';
 import { normalizeStatus } from '../services/workflowEngine';
 import { generateAndDownloadPdf } from '../utils/pdfExport';
 import { isAdminUser } from '../constants';
-import { getDossierDate } from '../utils/statusHelpers';
+import { getDossierDate, isReturnedForSignedReupload } from '../utils/statusHelpers';
 
 interface MyDossiersViewProps {
   dossiers: Dossier[];
@@ -34,7 +33,9 @@ export const MyDossiersView: React.FC<MyDossiersViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('all');
 
   const isAdmin = isAdminUser(currentUser);
-  const allDossiers = Array.isArray(dossiers) ? dossiers : [];
+  const allDossiers = (Array.isArray(dossiers) ? dossiers : []).filter(
+    (d) => normalizeStatus(d.status) !== 'SIGNED_ARCHIVED'
+  );
   const userDossiers = isAdmin
     ? allDossiers
     : allDossiers.filter((d) => {
@@ -54,13 +55,13 @@ export const MyDossiersView: React.FC<MyDossiersViewProps> = ({
     if (!matchSearch) return false;
 
     const st = normalizeStatus(d.status);
+    const returnedReupload = isReturnedForSignedReupload(d);
     if (statusFilter === 'all') return true;
     if (statusFilter === 'submitted') return st === 'SUBMITTED';
-    if (statusFilter === 'revision') return st === 'RETURNED_FOR_REVISION';
-    if (statusFilter === 'validated') return st === 'VALIDATED';
+    if (statusFilter === 'revision') return st === 'RETURNED_FOR_REVISION' || returnedReupload;
+    if (statusFilter === 'validated') return st === 'VALIDATED' && !returnedReupload;
     if (statusFilter === 'pending_signed') return st === 'PENDING_SIGNED_REVIEW';
     if (statusFilter === 'waiting_rector') return st === 'WAITING_RECTOR_SIGNATURE';
-    if (statusFilter === 'signed_archived') return st === 'SIGNED_ARCHIVED';
 
     return true;
   });
@@ -76,15 +77,6 @@ export const MyDossiersView: React.FC<MyDossiersViewProps> = ({
             Quản lý và theo dõi tiến trình xét duyệt các bộ hồ sơ đã nộp
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('create_dossier')}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl shadow-2xs transition-colors cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Tạo hồ sơ mới</span>
-        </button>
       </div>
 
       <div className="bg-white p-3 rounded-2xl border border-slate-200/80 shadow-2xs">
@@ -108,7 +100,6 @@ export const MyDossiersView: React.FC<MyDossiersViewProps> = ({
               { id: 'validated', label: 'Đã duyệt' },
               { id: 'pending_signed', label: 'Duyệt bản ký' },
               { id: 'waiting_rector', label: 'Chờ ký HT' },
-              { id: 'signed_archived', label: 'Lưu trữ' },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -145,6 +136,7 @@ export const MyDossiersView: React.FC<MyDossiersViewProps> = ({
                 const norm = normalizeStatus(dossier.status);
                 const ver = dossier.current_version || dossier.currentVersion || 1;
                 const isRevision = norm === 'RETURNED_FOR_REVISION';
+                const isReupload = isReturnedForSignedReupload(dossier);
 
                 return (
                   <tr key={dossier.id} className="hover:bg-slate-50/70 transition-colors">
@@ -172,11 +164,13 @@ export const MyDossiersView: React.FC<MyDossiersViewProps> = ({
 
                     <td className="py-3.5 px-5 whitespace-nowrap">
                       <div className="space-y-1">
-                        <StatusBadge status={dossier.status} />
-                        {isRevision && (
+                        <StatusBadge status={dossier.status} dossier={dossier} />
+                        {(isRevision || isReupload) && (
                           <div className="flex items-center gap-1 text-[11px] text-rose-600 font-medium">
                             <AlertCircle className="w-3 h-3" />
-                            <span>Cần chỉnh sửa theo góp ý</span>
+                            <span>
+                              {isReupload ? 'Cần tải lại bản ký & minh chứng' : 'Cần chỉnh sửa theo góp ý'}
+                            </span>
                           </div>
                         )}
                       </div>
@@ -246,7 +240,7 @@ export const MyDossiersView: React.FC<MyDossiersViewProps> = ({
             <h3 className="text-sm font-semibold text-slate-800">Chưa có hồ sơ nào</h3>
             <p className="text-xs text-slate-500">
               {userDossiers.length === 0
-                ? 'Thầy/Cô chưa tạo hồ sơ nào. Bấm nút "Tạo hồ sơ mới" để bắt đầu.'
+                ? 'Thầy/Cô chưa tạo hồ sơ nào. Vào mục "Biểu mẫu chuẩn" để chọn biểu mẫu và bắt đầu.'
                 : 'Không tìm thấy hồ sơ phù hợp với bộ lọc hiện tại.'}
             </p>
           </div>

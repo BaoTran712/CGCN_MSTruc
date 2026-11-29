@@ -788,7 +788,71 @@ export const dossierService = {
   async updateFields(id, fields, user) {
     const dossier = await dossierRepository.findById(id);
     if (!dossier) throw new Error('Không tìm thấy hồ sơ');
-    return dossierRepository.update(id, fields);
+    const nextFields = { ...fields };
+    const returningToUpload =
+      dossier.status === 'PENDING_SIGNED_REVIEW' &&
+      String(fields.status || '').toUpperCase() === 'VALIDATED';
+    let cleanNote = '';
+    if (returningToUpload) {
+      cleanNote =
+        sanitizeStringValue(
+          fields.revision_note ||
+            fields.revisionNote ||
+            fields.review_notes ||
+            fields.reviewNotes ||
+            fields.note ||
+            ''
+        ) ||
+        'Bản ký phòng ban hoặc tệp minh chứng chưa hợp lệ. Đề nghị Thầy/Cô kiểm tra và tải lại.';
+      const currentTimeline = Array.isArray(dossier.timeline_logs) ? [...dossier.timeline_logs] : [];
+      currentTimeline.push({
+        step: 3,
+        status: 'VALIDATED',
+        title: 'Trả về để tải lại bản ký & minh chứng',
+        timestamp: new Date().toISOString(),
+        note: cleanNote,
+      });
+      nextFields.timeline_logs = currentTimeline;
+      nextFields.revision_note = cleanNote;
+      nextFields.review_notes = cleanNote;
+    }
+    const updated = await dossierRepository.update(id, nextFields);
+    if (returningToUpload) {
+      const applicantEmail =
+        dossier.applicant_email || dossier.createdBy?.email || 'thayco.giangvien@ctump.edu.vn';
+      const applicantName = dossier.createdBy?.name || 'Thầy/Cô';
+
+      await auditRepository.create({
+        dossierId: dossier.id,
+        actorId: user?.id || 'usr-admin',
+        actorName: user?.name || 'Cô Admin (Phòng KH&CN)',
+        actorRole: user?.role || 'ADMIN',
+        action: 'RETURN_TO_UPLOAD_SIGNED',
+        fromStatus: dossier.status,
+        toStatus: 'VALIDATED',
+        notes: `Admin trả hồ sơ về bước trước để Thầy/Cô tải lại bản ký phòng ban và minh chứng: "${cleanNote}"`,
+      });
+
+      await emailService.sendEmail({
+        dossierId: dossier.id,
+        recipientEmail: applicantEmail,
+        recipientName: applicantName,
+        subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code}: Yêu cầu tải lại bản ký phòng ban & minh chứng`,
+        content: `
+          <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+            <h3 style="color: #b91c1c;">Kính gửi Thầy/Cô ${applicantName},</h3>
+            <p>Hồ sơ chuyển giao công nghệ mã <b>${dossier.code}</b> đã được Cô Admin trả về bước trước để Thầy/Cô kiểm tra và <b>tải lại bản ký phòng ban (Tờ trình, Kế hoạch) và minh chứng</b>.</p>
+            <div style="background: #fef2f2; border-left: 4px solid #ef4444; padding: 14px; margin: 16px 0; color: #991b1b;">
+              <b>Lý do / Ghi chú từ Cô Admin:</b><br/>
+              <div style="margin-top: 6px; white-space: pre-line;">${cleanNote}</div>
+            </div>
+            <p>Thầy/Cô vui lòng truy cập hệ thống, kiểm tra lại các tệp đã ký và minh chứng, sau đó tải lên lại để Phòng KH&CN tiếp tục xét duyệt.</p>
+          </div>
+        `,
+        stepName: 'Bước 4 - Trả về tải lại bản ký & minh chứng',
+      });
+    }
+    return updated;
   },
 
   // =========================================================================

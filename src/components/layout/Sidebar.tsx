@@ -2,8 +2,8 @@ import React from 'react';
 import {
   LayoutDashboard,
   FileSpreadsheet,
-  FilePlus,
   FolderOpen,
+  Archive,
   ClipboardCheck,
   LogOut,
   X,
@@ -18,6 +18,7 @@ interface SidebarProps {
   currentUser?: User;
   pendingCount: number;
   myDossierCount: number;
+  archivedCount?: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onSignOut?: () => void;
@@ -29,6 +30,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentUser,
   pendingCount,
   myDossierCount,
+  archivedCount = 0,
   mobileOpen,
   onCloseMobile,
   onSignOut,
@@ -68,15 +70,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       title: 'Hồ sơ cá nhân',
       items: [
         {
-          id: 'create_dossier',
-          label: 'Tạo hồ sơ mới',
-          icon: FilePlus,
-        },
-        {
           id: 'my_dossiers',
           label: 'Hồ sơ của tôi',
           icon: FolderOpen,
           badge: myDossierCount > 0 ? myDossierCount : undefined,
+        },
+        {
+          id: 'archived_dossiers',
+          label: 'Đã ký & Lưu trữ',
+          icon: Archive,
+          badge: archivedCount > 0 ? archivedCount : undefined,
         },
       ],
     },

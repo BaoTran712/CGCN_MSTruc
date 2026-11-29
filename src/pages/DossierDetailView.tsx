@@ -32,7 +32,11 @@ import { generateAndDownloadDocx } from '../utils/docxExport';
 import { generateAndDownloadPdf } from '../utils/pdfExport';
 import { normalizeStatus } from '../services/workflowEngine';
 import { isAdminUser, OFFICIAL_TEMPLATES } from '../constants';
-import { formatDateTimeVi } from '../utils/statusHelpers';
+import {
+  formatDateTimeVi,
+  isReturnedForSignedReupload,
+  getReturnedSignedReuploadNote,
+} from '../utils/statusHelpers';
 import { getEffectiveTemplate, isMau2aTemplateOrDossier, getPairedTemplate, getTemplateKey } from '../utils/templateUtils';
 
 interface DossierDetailViewProps {
@@ -93,6 +97,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
   const [showRevisionBox, setShowRevisionBox] = useState<boolean>(false);
   const [isProcessingPrecheck, setIsProcessingPrecheck] = useState<boolean>(false);
   const [isMovingToRector, setIsMovingToRector] = useState<boolean>(false);
+  const [isReturningToUpload, setIsReturningToUpload] = useState<boolean>(false);
   const [decisionNumberInput, setDecisionNumberInput] = useState<string>(
     dossier.decisionNumber || dossier.decision_number || `${dossier.code}/QĐ-ĐHYDCT`
   );
@@ -588,6 +593,31 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
     }
   };
 
+  const handleReturnToUploadStep = async () => {
+    if (!onUpdateDossier) return;
+    const message = window.prompt(
+      'Nhập lý do / ghi chú trả về để Thầy/Cô tải lại bản ký phòng ban & minh chứng:',
+      ''
+    );
+    if (message === null) return;
+    const cleanMessage = message.trim();
+    try {
+      setIsReturningToUpload(true);
+      const updated = await onUpdateDossier(currentDossier.id, {
+        status: 'VALIDATED',
+        revision_note: cleanMessage || undefined,
+        review_notes: cleanMessage || undefined,
+      } as Partial<Application>);
+      if (updated) {
+        setCurrentDossier(updated);
+      }
+    } catch (err: any) {
+      alert(err.message || 'Không thể trả hồ sơ về bước trước.');
+    } finally {
+      setIsReturningToUpload(false);
+    }
+  };
+
   const handleConfirmSignedAndArchive = async () => {
     if (!onCompleteDossier) return;
     try {
@@ -638,7 +668,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
               </span>
             ) : (
               <div className="flex items-center gap-2">
-                <StatusBadge status={currentDossier.status} />
+                <StatusBadge status={currentDossier.status} dossier={currentDossier} />
                 <span className="text-xs font-mono font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
                   v{currentVersion}
                 </span>
@@ -958,6 +988,19 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
           {/* Bước 2: Đã hợp lệ -> Tải PDF chuẩn (Mẫu 1a & Mẫu 2a) & Upload lại sau khi ký */}
           {normalizedStatus === 'VALIDATED' && (
             <div className="space-y-4">
+              {isReturnedForSignedReupload(currentDossier) && (
+                <div className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5 text-rose-800">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>Trả về yêu cầu tải lại bản ký phòng ban &amp; minh chứng</span>
+                  </div>
+                  {getReturnedSignedReuploadNote(currentDossier) && (
+                    <p className="whitespace-pre-line pl-5.5 text-rose-800">
+                      {getReturnedSignedReuploadNote(currentDossier)}
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
@@ -1465,13 +1508,29 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
             </div>
           )}
 
-          {/* Khi đơn ở VALIDATED: Chờ Thầy/Cô upload bản ký phòng ban */}
-          {normalizedStatus === 'VALIDATED' && (
-            <div className="p-4 rounded-lg bg-sky-50 border border-sky-200 text-xs text-sky-900 space-y-1.5">
-              <div className="font-bold">Đã duyệt hợp lệ &amp; gửi PDF chuẩn</div>
-              <p>Đang chờ Thầy/Cô xin chữ ký phòng ban và upload lại lên hệ thống.</p>
-            </div>
-          )}
+          {/* Khi đơn ở VALIDATED: Chờ Thầy/Cô upload bản ký phòng ban (hoặc vừa bị trả về tải lại minh chứng) */}
+          {normalizedStatus === 'VALIDATED' &&
+            (isReturnedForSignedReupload(currentDossier) ? (
+              <div className="p-4 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1.5">
+                <div className="font-bold flex items-center gap-1.5 text-rose-800">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>Đã trả về yêu cầu tải lại bản ký phòng ban &amp; minh chứng</span>
+                </div>
+                {getReturnedSignedReuploadNote(currentDossier) && (
+                  <p className="whitespace-pre-line text-rose-800">
+                    {getReturnedSignedReuploadNote(currentDossier)}
+                  </p>
+                )}
+                <p className="text-rose-700">
+                  Đang chờ Thầy/Cô tải lại bản ký phòng ban và minh chứng lên hệ thống.
+                </p>
+              </div>
+            ) : (
+              <div className="p-4 rounded-lg bg-sky-50 border border-sky-200 text-xs text-sky-900 space-y-1.5">
+                <div className="font-bold">Đã duyệt hợp lệ &amp; gửi PDF chuẩn</div>
+                <p>Đang chờ Thầy/Cô xin chữ ký phòng ban và upload lại lên hệ thống.</p>
+              </div>
+            ))}
 
           {/* Hiển thị tệp đã ký phòng ban của Thầy/Cô khi ở Bước 3 & 4 */}
           {uploadedDepartmentFiles.length > 0 && (
@@ -1529,19 +1588,32 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
             </div>
           )}
 
-          {/* Khi đơn ở PENDING_SIGNED_REVIEW: Nút chuyển sang Chờ ký Hiệu trưởng */}
+          {/* Khi đơn ở PENDING_SIGNED_REVIEW: Nút chuyển sang Chờ ký Hiệu trưởng & nút trả về bước trước */}
           {normalizedStatus === 'PENDING_SIGNED_REVIEW' && (
-            <button
-              type="button"
-              disabled={isMovingToRector}
-              onClick={handleMoveToRectorSignature}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-lg shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
-            >
-              <FileSignature className="w-4 h-4" />
-              <span>
-                {isMovingToRector ? 'Đang chuyển...' : 'Chuyển sang Chờ ký Hiệu trưởng'}
-              </span>
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={isMovingToRector || isReturningToUpload}
+                onClick={handleMoveToRectorSignature}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-lg shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                <FileSignature className="w-4 h-4" />
+                <span>
+                  {isMovingToRector ? 'Đang chuyển...' : 'Chuyển sang Chờ ký Hiệu trưởng'}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={isReturningToUpload || isMovingToRector}
+                onClick={handleReturnToUploadStep}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>
+                  {isReturningToUpload ? 'Đang trả về...' : 'Trả về tải lại minh chứng'}
+                </span>
+              </button>
+            </div>
           )}
 
           {/* Khi đơn ở PENDING_SIGNED_REVIEW hoặc WAITING_RECTOR_SIGNATURE: Tải lên bản ký Hiệu trưởng & Xác nhận Đã ký */}

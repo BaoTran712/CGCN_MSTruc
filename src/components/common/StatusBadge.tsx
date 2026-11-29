@@ -1,19 +1,29 @@
 import React from 'react';
 import { ApplicationStatus } from '../../types';
-import { getStatusMeta } from '../../utils/statusHelpers';
+import { getStatusMeta, isReturnedForSignedReupload } from '../../utils/statusHelpers';
 
 interface StatusBadgeProps {
   status: ApplicationStatus;
+  dossier?: any;
   showDot?: boolean;
   className?: string;
 }
 
 export const StatusBadge: React.FC<StatusBadgeProps> = ({
   status,
+  dossier,
   showDot = true,
   className = '',
 }) => {
-  const meta = getStatusMeta(status);
+  const returnedForReupload = isReturnedForSignedReupload(dossier);
+  const meta = returnedForReupload
+    ? {
+        label: 'Trả về tải lại minh chứng',
+        badgeClass:
+          'text-rose-700 bg-rose-50 border border-rose-300 px-2.5 py-0.5 rounded-full text-xs font-semibold',
+        dotClass: 'bg-rose-600 animate-pulse',
+      }
+    : getStatusMeta(status);
 
   return (
     <span
