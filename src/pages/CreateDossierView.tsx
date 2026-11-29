@@ -26,7 +26,7 @@ import { TimeRangePicker, DocumentNumberInput, DepartmentSelect, LocationSelect 
 import { generateAndDownloadDocx } from '../utils/docxExport';
 import { normalizeNFC } from '../utils/textUtils';
 import { OFFICIAL_TEMPLATES } from '../constants';
-import { isMau2aTemplateOrDossier } from '../utils/templateUtils';
+import { isMau2aTemplateOrDossier, getPairedTemplate, getTemplateKey } from '../utils/templateUtils';
 
 interface CreateDossierViewProps {
   selectedTemplate: WordTemplate | null;
@@ -63,12 +63,17 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
   }, [templates]);
 
   const template1a = useMemo(() => {
-    return safeTemplates.find((t) => t.id === 'tmpl-cgcn-1a') || safeTemplates[0] || OFFICIAL_TEMPLATES[0];
-  }, [safeTemplates]);
+    const paired = getPairedTemplate(editingDossier || initialTemplate, '1');
+    return safeTemplates.find((t) => t.id === paired.id) || paired;
+  }, [safeTemplates, editingDossier, initialTemplate]);
 
   const template2a = useMemo(() => {
-    return safeTemplates.find((t) => t.id === 'tmpl-cgcn-2a') || safeTemplates[1] || OFFICIAL_TEMPLATES[1];
-  }, [safeTemplates]);
+    const paired = getPairedTemplate(editingDossier || initialTemplate, '2');
+    return safeTemplates.find((t) => t.id === paired.id) || paired;
+  }, [safeTemplates, editingDossier, initialTemplate]);
+
+  const proposalKey = getTemplateKey(template1a)!;
+  const planKey = getTemplateKey(template2a)!;
 
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
   const [previewTab, setPreviewTab] = useState<'1a' | '2a'>('1a');
@@ -453,7 +458,7 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
       preservedFormData1a.ten_de_tai ||
       preservedFormData2a.product_name ||
       'Hồ sơ chuyển giao tri thức và công nghệ';
-    const effectiveTitle = `Bộ hồ sơ kép CGCN: “${topicTitle}” (Mẫu 1a & 2a)`;
+    const effectiveTitle = `Bộ hồ sơ kép CGCN: “${topicTitle}” (Mẫu ${proposalKey} & ${planKey})`;
 
     return {
       ...activeEditing,
@@ -511,11 +516,11 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
           id: `tl-${Date.now()}`,
           title: editingDossier
             ? isOnly1aRejected
-              ? `Cập nhật và nộp lại Biểu mẫu 1a (v${effectiveVersion}) — Giữ nguyên Biểu mẫu 2a`
+              ? `Cập nhật và nộp lại Biểu mẫu ${proposalKey} (v${effectiveVersion}) — Giữ nguyên Biểu mẫu ${planKey}`
               : isOnly2aRejected
-              ? `Cập nhật và nộp lại Biểu mẫu 2a (v${effectiveVersion}) — Giữ nguyên Biểu mẫu 1a`
+              ? `Cập nhật và nộp lại Biểu mẫu ${planKey} (v${effectiveVersion}) — Giữ nguyên Biểu mẫu ${proposalKey}`
               : `Chỉnh sửa và nộp lại bộ hồ sơ kép (v${effectiveVersion})`
-            : 'Hoàn thành và gửi bộ hồ sơ kép trực tuyến (1a & 2a)',
+            : `Hoàn thành và gửi bộ hồ sơ kép trực tuyến (${proposalKey} & ${planKey})`,
           actor: currentUser.name,
           role: currentUser.title,
           timestamp: nowReadable,
@@ -640,9 +645,9 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">
             {editingDossier
               ? isOnly1aRejected
-                ? `Chỉnh sửa & Nộp lại Biểu mẫu 1a: ${editingDossier.code}`
+                ? `Chỉnh sửa & Nộp lại Biểu mẫu ${proposalKey}: ${editingDossier.code}`
                 : isOnly2aRejected
-                ? `Chỉnh sửa & Nộp lại Biểu mẫu 2a: ${editingDossier.code}`
+                ? `Chỉnh sửa & Nộp lại Biểu mẫu ${planKey}: ${editingDossier.code}`
                 : `Chỉnh sửa & Nộp lại hồ sơ: ${editingDossier.code}`
               : 'Khởi tạo hồ sơ trực tuyến'}
           </h1>
@@ -665,9 +670,9 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                 ? 'Đang gửi...'
                 : editingDossier
                 ? isOnly1aRejected
-                  ? `Nộp lại biểu mẫu 1a (v${nextVersionNumber})`
+                  ? `Nộp lại biểu mẫu ${proposalKey} (v${nextVersionNumber})`
                   : isOnly2aRejected
-                  ? `Nộp lại biểu mẫu 2a (v${nextVersionNumber})`
+                  ? `Nộp lại biểu mẫu ${planKey} (v${nextVersionNumber})`
                   : `Gửi lại hồ sơ (v${nextVersionNumber})`
                 : 'Gửi hồ sơ ngay'}
             </span>
@@ -697,14 +702,14 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
           {[
             {
               step: 1,
-              label: isStep1ReadOnly ? '1. Xem File 1a (Chỉ xem)' : '1. Điền File 1a',
+              label: isStep1ReadOnly ? `1. Xem File ${proposalKey} (Chỉ xem)` : `1. Điền File ${proposalKey}`,
               sub: 'Tờ trình CG tri thức',
               readOnly: isStep1ReadOnly,
               returned: is1aReturned,
             },
             {
               step: 2,
-              label: isStep2ReadOnly ? '2. Xem File 2a (Chỉ xem)' : '2. Điền File 2a',
+              label: isStep2ReadOnly ? `2. Xem File ${planKey} (Chỉ xem)` : `2. Điền File ${planKey}`,
               sub: 'Kế hoạch tổ chức CGCN',
               readOnly: isStep2ReadOnly,
               returned: is2aReturned,
@@ -801,7 +806,7 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                   {template.code}
                 </span>
                 <span className="text-xs text-slate-500 font-medium">
-                  {currentStep === 1 ? 'Bước 1/3: Biểu mẫu Tờ trình 1a' : 'Bước 2/3: Biểu mẫu Kế hoạch 2a'}
+                  {currentStep === 1 ? `Bước 1/3: Biểu mẫu Tờ trình ${proposalKey}` : `Bước 2/3: Biểu mẫu Kế hoạch ${planKey}`}
                 </span>
                 {isCurrentStepReadOnly && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-300">
@@ -822,7 +827,7 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                 <Lock className="w-4 h-4 text-slate-500 shrink-0" />
                 <div>
                   <span className="font-semibold text-slate-900">
-                    {currentStep === 1 ? 'Biểu mẫu 1a (Tờ trình)' : 'Biểu mẫu 2a (Kế hoạch)'}:
+                    {currentStep === 1 ? `Biểu mẫu ${proposalKey} (Tờ trình)` : `Biểu mẫu ${planKey} (Kế hoạch)`}:
                   </span>{' '}
                   Giữ nguyên phiên bản hợp lệ đã nộp — Chế độ xem lại (Read-only, không cần chỉnh sửa).
                 </div>
@@ -832,7 +837,7 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                 onClick={() => setCurrentStep(currentStep === 1 ? 2 : 1)}
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg shrink-0 cursor-pointer"
               >
-                <span>Quay về {currentStep === 1 ? 'Biểu mẫu 2a' : 'Biểu mẫu 1a'}</span>
+                <span>Quay về {currentStep === 1 ? `Biểu mẫu ${planKey}` : `Biểu mẫu ${proposalKey}`}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -844,7 +849,7 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
               <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
               <div>
                 <p className="font-bold text-blue-950">
-                  Dữ liệu chung đã được tự động kế thừa từ File 1a sang File 2a:
+                  Dữ liệu chung đã được tự động kế thừa từ File {proposalKey} sang File {planKey}:
                 </p>
                 <p className="mt-0.5 text-blue-800">
                   • Tên đề tài / sản phẩm: <span className="font-semibold text-blue-950">{formData1a.ten_de_tai || formData2a.product_name || '(Chưa nhập)'}</span><br />
@@ -864,9 +869,9 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
                 <span>
                   {isOnly1aRejected
-                    ? 'Yêu cầu chỉnh sửa Biểu mẫu 1a từ Admin (Phòng KH&CN):'
+                    ? `Yêu cầu chỉnh sửa Biểu mẫu ${proposalKey} từ Admin (Phòng KH&CN):`
                     : isOnly2aRejected
-                    ? 'Yêu cầu chỉnh sửa Biểu mẫu 2a từ Admin (Phòng KH&CN):'
+                    ? `Yêu cầu chỉnh sửa Biểu mẫu ${planKey} từ Admin (Phòng KH&CN):`
                     : 'Gợi ý chỗ sai cần sửa chữa từ Cô Admin (Phòng KH&CN):'}
                 </span>
               </div>
@@ -876,9 +881,9 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                 <strong>
                   "
                   {isOnly1aRejected
-                    ? `Nộp lại biểu mẫu 1a (v${nextVersionNumber})`
+                    ? `Nộp lại biểu mẫu ${proposalKey} (v${nextVersionNumber})`
                     : isOnly2aRejected
-                    ? `Nộp lại biểu mẫu 2a (v${nextVersionNumber})`
+                    ? `Nộp lại biểu mẫu ${planKey} (v${nextVersionNumber})`
                     : `Gửi lại hồ sơ (v${nextVersionNumber})`}
                   "
                 </strong>
@@ -2065,12 +2070,12 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                   className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
-                  <span>Lưu nháp File 1a</span>
+                  <span>Lưu nháp File {proposalKey}</span>
                 </button>
               ) : (
                 <span className="text-xs text-slate-500 flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5 text-slate-400" />
-                  <span>File 1a đang ở chế độ Chỉ xem (Không được sửa)</span>
+                  <span>File {proposalKey} đang ở chế độ Chỉ xem (Không được sửa)</span>
                 </span>
               )}
 
@@ -2085,8 +2090,8 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                     <Send className="w-3.5 h-3.5" />
                     <span>
                       {isSubmitting
-                        ? 'Đang nộp lại 1a...'
-                        : `Nộp lại biểu mẫu 1a (v${nextVersionNumber})`}
+                        ? `Đang nộp lại ${proposalKey}...`
+                        : `Nộp lại biểu mẫu ${proposalKey} (v${nextVersionNumber})`}
                     </span>
                   </button>
                 )}
@@ -2102,8 +2107,8 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                 >
                   <span>
                     {isStep2ReadOnly
-                      ? 'Xem lại File 2a (Chỉ xem)'
-                      : 'Lưu & Tiếp tục sang Bước 2 (Điền File 2a)'}
+                      ? `Xem lại File ${planKey} (Chỉ xem)`
+                      : `Lưu & Tiếp tục sang Bước 2 (Điền File ${planKey})`}
                   </span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
@@ -2123,7 +2128,7 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>{isStep1ReadOnly ? 'Xem File 1a (Chỉ xem)' : 'Quay lại Bước 1 (File 1a)'}</span>
+                <span>{isStep1ReadOnly ? `Xem File ${proposalKey} (Chỉ xem)` : `Quay lại Bước 1 (File ${proposalKey})`}</span>
               </button>
 
               <div className="flex items-center gap-2">
@@ -2168,7 +2173,7 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>File 1a: Tờ trình chuyển giao tri thức</span>
+                <span>File {proposalKey}: Tờ trình chuyển giao tri thức</span>
                 {isStep1ReadOnly && (
                   <span className="px-1.5 py-0.5 rounded bg-white/20 text-[10px]">Chỉ xem</span>
                 )}
@@ -2183,7 +2188,7 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>File 2a: Kế hoạch tổ chức CGCN</span>
+                <span>File {planKey}: Kế hoạch tổ chức CGCN</span>
                 {isStep2ReadOnly && (
                   <span className="px-1.5 py-0.5 rounded bg-white/20 text-[10px]">Chỉ xem</span>
                 )}
@@ -2201,7 +2206,7 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-800 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-md transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Tải file Word ({previewTab.toUpperCase()})</span>
+              <span>Tải file Word ({(previewTab === '1a' ? proposalKey : planKey).toUpperCase()})</span>
             </button>
           </div>
 
@@ -2219,7 +2224,7 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
               </div>
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Đóng gói Bộ hồ sơ kép (Bundle: File 1a &amp; File 2a)
+                  Đóng gói Bộ hồ sơ kép (Bundle: File {proposalKey} &amp; File {planKey})
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                   Hệ thống sẽ đóng gói cả 2 biểu mẫu vào một Bộ hồ sơ duy nhất với mã định danh{' '}
@@ -2230,11 +2235,11 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs">
               <div>
-                <span className="text-slate-500">File 1a:</span>
+                <span className="text-slate-500">File {proposalKey}:</span>
                 <span className="font-semibold text-slate-900 ml-1.5">Tờ trình xin phê duyệt CG tri thức</span>
               </div>
               <div>
-                <span className="text-slate-500">File 2a:</span>
+                <span className="text-slate-500">File {planKey}:</span>
                 <span className="font-semibold text-slate-900 ml-1.5">Kế hoạch chi tiết CGCN trong trường</span>
               </div>
               <div>
@@ -2255,7 +2260,7 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
               <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
               <div className="leading-relaxed">
                 <span className="font-bold">Cơ chế duyệt đồng bộ (And-Join Synchronization): </span>
-                Khi gửi hồ sơ, Quản trị viên (Phòng KH&CN) sẽ kiểm tra thể thức và duyệt độc lập từng file (1a và 2a). Khi cả 2 file đều đạt yêu cầu, bộ hồ sơ sẽ tự động chuyển sang giai đoạn Trình ký Ban Giám hiệu.
+                Khi gửi hồ sơ, Quản trị viên (Phòng KH&CN) sẽ kiểm tra thể thức và duyệt độc lập từng file ({proposalKey} và {planKey}). Khi cả 2 file đều đạt yêu cầu, bộ hồ sơ sẽ tự động chuyển sang giai đoạn Trình ký Ban Giám hiệu.
               </div>
             </div>
           </div>
@@ -2272,7 +2277,7 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
               >
                 {isStep1ReadOnly ? <Eye className="w-3.5 h-3.5 text-slate-500" /> : <ArrowLeft className="w-3.5 h-3.5" />}
-                <span>{isStep1ReadOnly ? 'Xem File 1a (Chỉ xem)' : 'Sửa File 1a'}</span>
+                <span>{isStep1ReadOnly ? `Xem File ${proposalKey} (Chỉ xem)` : `Sửa File ${proposalKey}`}</span>
               </button>
               <button
                 type="button"
@@ -2283,7 +2288,7 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
               >
                 {isStep2ReadOnly ? <Eye className="w-3.5 h-3.5 text-slate-500" /> : <ArrowLeft className="w-3.5 h-3.5" />}
-                <span>{isStep2ReadOnly ? 'Xem File 2a (Chỉ xem)' : 'Sửa File 2a'}</span>
+                <span>{isStep2ReadOnly ? `Xem File ${planKey} (Chỉ xem)` : `Sửa File ${planKey}`}</span>
               </button>
             </div>
 
@@ -2299,9 +2304,9 @@ export const CreateDossierView: React.FC<CreateDossierViewProps> = ({
                   ? 'Đang gửi hồ sơ...'
                   : editingDossier
                   ? isOnly1aRejected
-                    ? `Nộp lại biểu mẫu 1a (v${nextVersionNumber})`
+                    ? `Nộp lại biểu mẫu ${proposalKey} (v${nextVersionNumber})`
                     : isOnly2aRejected
-                    ? `Nộp lại biểu mẫu 2a (v${nextVersionNumber})`
+                    ? `Nộp lại biểu mẫu ${planKey} (v${nextVersionNumber})`
                     : `Gửi lại bộ hồ sơ kép (v${nextVersionNumber})`
                   : 'Gửi Bộ hồ sơ kép (Chờ duyệt)'}
               </span>

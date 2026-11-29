@@ -4,7 +4,7 @@ import { Dossier, WordTemplate } from '../../types';
 import { generateAndDownloadDocx, formatAuthorsGroupText } from '../../utils/docxExport';
 import { generateAndDownloadPdf } from '../../utils/pdfExport';
 import { normalizeNFC } from '../../utils/textUtils';
-import { isMau2aTemplateOrDossier, getEffectiveTemplate } from '../../utils/templateUtils';
+import { isMau2aTemplateOrDossier, getEffectiveTemplate, getTemplateKey } from '../../utils/templateUtils';
 import { getAbbrFromDepartment } from '../common/DocumentNumberInput';
 
 interface WordDocumentPreviewProps {
@@ -274,11 +274,13 @@ const Mau1aTTCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
       <div className="text-center my-5">
         <div className="font-bold text-[15px] uppercase tracking-wide">TỜ TRÌNH</div>
         <div className="text-[13.5px] font-semibold mt-1">
-          Về việc chuyển giao tri thức: từ kết quả đề tài nghiên cứu{' '}
+          {getTemplateKey(dossier) === '1a' || !getTemplateKey(dossier)
+            ? 'Về việc chuyển giao tri thức: từ kết quả đề tài nghiên cứu '
+            : `${getEffectiveTemplate(dossier).title.replace(/^Tờ trình /, 'Về việc ')}: `}
           <span className="font-bold">
             {d.ten_de_tai || d.research_title || '...................................................'}
           </span>{' '}
-          vào bài giảng – giáo trình, tài liệu tập huấn giảng dạy
+          {(!getTemplateKey(dossier) || getTemplateKey(dossier) === '1a') && 'vào bài giảng – giáo trình, tài liệu tập huấn giảng dạy'}
         </div>
       </div>
 
@@ -542,7 +544,7 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
 
       <div className="text-center my-5">
         <div className="font-bold text-[15px] uppercase tracking-wide text-black">KẾ HOẠCH</div>
-        <div className="text-[14px] font-bold mt-1 text-black">Về việc tổ chức chuyển giao công nghệ</div>
+        <div className="text-[14px] font-bold mt-1 text-black">{(!getTemplateKey(dossier) || getTemplateKey(dossier) === '2a') ? 'Về việc tổ chức chuyển giao công nghệ' : getEffectiveTemplate(dossier).title.replace(/^Kế hoạch /, 'Về việc ')}</div>
         <div className="inline-flex flex-col items-center">
           <div className="text-[14px] font-bold mt-0.5 text-black">
             “{d.product_name || 'Tên sản phẩm chuyển giao'}”
@@ -931,7 +933,7 @@ export const WordDocumentPreview: React.FC<WordDocumentPreviewProps> = ({
 
   const isMau2a = isMau2aTemplateOrDossier(dossier, template);
   const activeTemplate = getEffectiveTemplate(dossier, template);
-  const displayCode = isMau2a ? 'Mẫu 2a-KH.CGCN' : 'Mẫu 1a-TT.CGCN';
+  const displayCode = activeTemplate.code;
   const displayTitle = isMau2a
     ? (dossier.formData?.product_name
         ? `Kế hoạch tổ chức chuyển giao công nghệ: “${dossier.formData.product_name}”`
@@ -1015,7 +1017,7 @@ export const WordDocumentPreview: React.FC<WordDocumentPreviewProps> = ({
                   ? 'text-white bg-emerald-600 hover:bg-emerald-700 border border-emerald-600'
                   : 'text-slate-700 bg-white border border-slate-300 hover:bg-slate-50'
               }`}
-              title={`Tải bản PDF ${isMau2a ? 'Mẫu 2a (Kế hoạch)' : 'Mẫu 1a (Tờ trình)'}`}
+              title={`Tải bản PDF ${displayCode}`}
             >
               <Download className="w-3.5 h-3.5 shrink-0" />
               <span>{isExportingPdf ? 'Đang xuất...' : 'Tải PDF'}</span>
@@ -1026,7 +1028,7 @@ export const WordDocumentPreview: React.FC<WordDocumentPreviewProps> = ({
               onClick={handleDownload}
               disabled={isExporting}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors disabled:opacity-50 shadow-sm cursor-pointer whitespace-nowrap shrink-0"
-              title={`Tải bản DOCX ${isMau2a ? 'Mẫu 2a (Kế hoạch)' : 'Mẫu 1a (Tờ trình)'}`}
+              title={`Tải bản DOCX ${displayCode}`}
             >
               <Download className="w-3.5 h-3.5 shrink-0" />
               <span>{isExporting ? 'Đang xuất...' : 'Tải DOCX'}</span>

@@ -112,11 +112,12 @@ npm run test:login
 npm run test:mail
 npm run test:outbox
 npm run test:runtime
+npm run test:dev
 npm run test:migration
 npm run test:integration
 ~~~
 
-Development dùng Vite tại cổng 3000, proxy tới cổng backend trong server/.env. Production dùng npm start, không chạy Vite dev server.
+Development dùng Vite tại cổng 3000, proxy tới cổng backend trong server/.env. `npm run dev:all` tự mở Cloudflare Quick Tunnel và in URL `https://...trycloudflare.com` để chia sẻ/đăng nhập Google. Thêm đúng URL đó vào **Authorized JavaScript origins** của OAuth client; danh sách sao chép ở `.local/dev-google-origins.txt`. Lệnh tái sử dụng tunnel còn chạy để hạn chế đổi origin; nếu tunnel dừng hoặc máy khởi động lại, URL mới cần được đăng ký lại trên Google Cloud. Ctrl+C dừng frontend/backend, giữ tunnel nền để chạy lại cùng URL. Production dùng npm start, không chạy Vite dev server.
 
 test:migration tạo database riêng có tiền tố ctump_docugov_verify_, sao chép dữ liệu, kiểm tra migration và đối chiếu dữ liệu cũ. test:integration dùng bản sao đó, thư mục upload riêng, tắt SMTP và kiểm tra các phiên đăng nhập độc lập, luồng 1a/2a, file thật, transaction, quyền, mã đồng thời và restart. Không chạy các thao tác ghi kiểm thử lên database chính.
 
@@ -134,4 +135,4 @@ Mount thư mục upload và backup có quyền ghi cho user node. Truyền crede
 
 ## Google Sign-In khi truy cập từ hai máy
 
-IP LAN dùng để truy cập ứng dụng nhưng không phải Google OAuth origin hợp lệ. CGCN đã có URL HTTPS kiểm thử riêng; xem [hướng dẫn Google/HTTPS](docs/google-oauth-https.md). Trên máy này, npm run share:https in URL tunnel hiện tại và danh sách origin cần đăng ký. Hai máy phải mở cùng URL HTTPS để dùng Google và chung MySQL.
+IP LAN dùng để truy cập ứng dụng nhưng không phải Google OAuth origin hợp lệ. Chạy `npm run dev:all` để tự có URL HTTPS development; cả hai máy mở URL được in ra và dùng chung MySQL. `npm run share:https` là tunnel riêng cho backend/production cổng 5001, không dùng để xem Vite development. Xem [hướng dẫn Google/HTTPS](docs/google-oauth-https.md).

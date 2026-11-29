@@ -2,7 +2,7 @@ import { authorizedFetch } from '../services/api';
 import { saveAs } from 'file-saver';
 import { Dossier, WordTemplate } from '../types';
 import { API_BASE_URL } from '../config/api.config';
-import { isMau2aTemplateOrDossier } from './templateUtils';
+import { isMau2aTemplateOrDossier, getEffectiveTemplate, getTemplateKey } from './templateUtils';
 
 /**
  * Tải xuống trực tiếp file PDF phiên bản mới nhất được sinh đồng bộ từ dữ liệu Web Form trên Backend.
@@ -16,7 +16,9 @@ export async function generateAndDownloadPdf(
   const safeCode = (dossier.code || 'CGCN-2026').replace(/[^a-zA-Z0-9_-]/g, '_');
   const ver = dossier.current_version || dossier.currentVersion || 1;
   const isMau2a = isMau2aTemplateOrDossier(dossier, template);
-  const fileName = customFileName || `${safeCode}_Mau_${isMau2a ? '2a' : '1a'}_v${ver}.pdf`;
+  const selectedTemplate = getEffectiveTemplate(dossier, template);
+  const key = getTemplateKey(selectedTemplate)!;
+  const fileName = customFileName || `${safeCode}_Mau_${key}_v${ver}.pdf`;
 
   const specificFormData = isMau2a
     ? { ...(dossier.formData || dossier.form_data || {}), ...(dossier.formData2a || dossier.form_data_2a || {}) }
@@ -30,7 +32,7 @@ export async function generateAndDownloadPdf(
         : 'Kế hoạch tổ chức chuyển giao công nghệ trong trường')
     : 'Tờ trình về việc chuyển giao tri thức từ kết quả đề tài nghiên cứu';
 
-  const effectiveCode = isMau2a ? 'Mẫu 2a-KH.CGCN' : 'Mẫu 1a-TT.CGCN';
+  const effectiveCode = selectedTemplate.code;
 
   try {
     // 1. Gọi Backend API lấy bản PDF chuẩn khớp 100% với dữ liệu formData mới nhất & cấu hình duyệt của Admin
@@ -45,9 +47,9 @@ export async function generateAndDownloadPdf(
         formTarget: isMau2a ? '2a' : '1a',
         formData: specificFormData,
         signatureConfig: sigConfig,
-        templateTitle: effectiveTitle,
+        templateTitle: key.endsWith('a') ? effectiveTitle : selectedTemplate.title,
         templateCode: effectiveCode,
-        templateId: isMau2a ? 'tmpl-cgcn-2a' : 'tmpl-cgcn-1a',
+        templateId: selectedTemplate.id,
       }),
     });
 
@@ -64,8 +66,9 @@ export async function generateAndDownloadPdf(
   }
 
   // 2. Tải trực tiếp từ đường dẫn file PDF tương ứng với từng mẫu (1a hoặc 2a) trên server
-  const formSpecificServerUrl = `/uploads/pdf/${dossier.code}-${isMau2a ? '2a' : '1a'}-v${ver}.pdf`;
+  const formSpecificServerUrl = `/uploads/pdf/${dossier.code}-${key}-v${ver}.pdf`;
   const existingUrl =
+    !key.endsWith('a') ? formSpecificServerUrl :
     dossier.final_signed_pdf_path ||
     dossier.final_pdf_url ||
     dossier.approved_pdf_path ||

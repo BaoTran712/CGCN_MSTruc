@@ -8,3 +8,4 @@ coverage/
 !.env.example
 backups/
 .local/
+server/uploads/bundle-assets/

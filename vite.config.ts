@@ -11,6 +11,8 @@ export default defineConfig(({mode})=>{
     resolve:{alias:{'@':path.resolve(import.meta.dirname,'src')}},
     server:{
       port:3000,host:'0.0.0.0',
+      headers:{'Referrer-Policy':'strict-origin-when-cross-origin','Cross-Origin-Opener-Policy':'same-origin-allow-popups'},
+      fs:{deny:['.env','.env.*','*.{crt,pem}','**/.git/**','**/.local/**','**/server/**','**/backups/**']},
       proxy:{'/api':{target,changeOrigin:true},'/uploads':{target,changeOrigin:true}},
       hmr:process.env.DISABLE_HMR!=='true',
       watch:process.env.DISABLE_HMR==='true'?null:{},

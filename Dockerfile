@@ -4,6 +4,8 @@ COPY package*.json ./
 RUN npm ci --ignore-scripts
 COPY index.html vite.config.ts tsconfig.json ./
 COPY src ./src
+COPY templateCatalog.js ./templateCatalog.js
+COPY additionalTemplateData.js ./additionalTemplateData.js
 COPY public ./public
 ARG VITE_GOOGLE_CLIENT_ID
 ENV VITE_API_BASE_URL=/api
@@ -11,7 +13,7 @@ ENV VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
 RUN npm run build
 
 FROM node:24-bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-liberation && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-liberation libreoffice-writer && rm -rf /var/lib/apt/lists/*
 WORKDIR /app/server
 COPY server/package*.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
@@ -23,6 +25,8 @@ COPY server/templates ./server/templates
 COPY server/schema.sql ./server/schema.sql
 COPY scripts/start.js ./scripts/start.js
 COPY package.json ./
+COPY templateCatalog.js ./templateCatalog.js
+COPY additionalTemplateData.js ./additionalTemplateData.js
 RUN mkdir -p /app/server/uploads /app/backups && chown -R node:node /app/server/uploads /app/backups
 ENV NODE_ENV=production
 ENV PORT=5001

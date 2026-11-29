@@ -1,3 +1,4 @@
+import { officialTemplate, pairedTemplate, templateKey } from '../utils/templateIdentity.js';
 import { assertWorkflowTransition } from './workflowPolicy.js';
 import { randomUUID } from 'node:crypto';
 import { transaction, withDossierLock } from '../utils/db.js';
@@ -71,18 +72,20 @@ export const dossierService = {
     const rawFormData = payload.formData || payload.form_data || {};
     const sanitizedFormData = sanitizeFormPayload(rawFormData);
 
-    const isMau2a =
+    const selectedOfficial = officialTemplate({ templateId, templateCode });
+    const selectedVariant = selectedOfficial && !selectedOfficial.key.endsWith('a') ? selectedOfficial : null;
+    const isMau2a = selectedVariant ? selectedVariant.key.startsWith('2') :
       String(templateId).includes('2a') ||
       String(templateCode).includes('2a') ||
       String(templateTitle).toLowerCase().includes('kế hoạch') ||
       String(templateTitle).toLowerCase().includes('ke hoach') ||
       Boolean(sanitizedFormData.plan_code || sanitizedFormData.product_name);
 
-    const effectiveTemplateId = isMau2a ? 'tmpl-cgcn-2a' : (templateId || 'tmpl-cgcn-1a');
-    const effectiveTemplateCode = isMau2a ? 'Mẫu 2a-KH.CGCN' : (templateCode || 'Mẫu 1a-TT.CGCN');
-    const effectiveTemplateTitle = isMau2a
+    const effectiveTemplateId = selectedVariant?.id || (isMau2a ? 'tmpl-cgcn-2a' : (templateId || 'tmpl-cgcn-1a'));
+    const effectiveTemplateCode = selectedVariant?.code || (isMau2a ? 'Mẫu 2a-KH.CGCN' : (templateCode || 'Mẫu 1a-TT.CGCN'));
+    const effectiveTemplateTitle = selectedVariant?.title || (isMau2a
       ? 'Kế hoạch tổ chức chuyển giao công nghệ trong trường'
-      : (templateTitle || 'Tờ trình về việc chuyển giao tri thức từ kết quả đề tài nghiên cứu');
+      : (templateTitle || 'Tờ trình về việc chuyển giao tri thức từ kết quả đề tài nghiên cứu'));
 
     const dossierStatus = 'SUBMITTED';
     const currentVersion = 1;
@@ -176,6 +179,8 @@ export const dossierService = {
       const targetTopic = String(newDossier.ten_de_tai || '').trim().toLowerCase();
       const targetTitle = String(newDossier.title || '').trim().toLowerCase();
       const recentDup = existingAll.find((d) => {
+        const previousKey = templateKey(d);
+        if ((selectedVariant || (previousKey && !previousKey.endsWith('a'))) && previousKey !== templateKey(effectiveTemplateId)) return false;
         const sameUser =
           (d.applicant_email && d.applicant_email.toLowerCase() === applicantEmail.toLowerCase()) ||
           (d.user_id && d.user_id === newDossier.user_id);
@@ -277,6 +282,8 @@ export const dossierService = {
   async returnForRevision(id, revisionNote, adminUser, extra = {}) {
     const dossier = await dossierRepository.findById(id);
     if (!dossier) throw new Error('Không tìm thấy hồ sơ');
+    const proposalKey = pairedTemplate(dossier, '1').key;
+    const planKey = pairedTemplate(dossier, '2').key;
 
     const cleanNote =
       sanitizeStringValue(revisionNote) ||
@@ -326,10 +333,10 @@ export const dossierService = {
 
     const targetLabel =
       targetForm === '1a'
-        ? 'Biểu mẫu 1a (Tờ trình)'
+        ? `Biểu mẫu ${proposalKey} (Tờ trình)`
         : targetForm === '2a'
-        ? 'Biểu mẫu 2a (Kế hoạch)'
-        : 'Biểu mẫu 1a & 2a';
+        ? `Biểu mẫu ${planKey} (Kế hoạch)`
+        : `Biểu mẫu ${proposalKey} & ${planKey}`;
 
     const currentTimeline = Array.isArray(dossier.timeline_logs) ? [...dossier.timeline_logs] : [];
     currentTimeline.push({
@@ -393,6 +400,8 @@ export const dossierService = {
   async resubmit1a(id, rawFormData1a, user, extra = {}) {
     const dossier = await dossierRepository.findById(id);
     if (!dossier) throw new Error('Không tìm thấy hồ sơ');
+    const proposalKey = pairedTemplate(dossier, '1').key;
+    const planKey = pairedTemplate(dossier, '2').key;
 
     const prevStatus = dossier.status;
     const prevVersion = Number(dossier.current_version || 1);
@@ -421,14 +430,14 @@ export const dossierService = {
       dossier.generated_pdf_path,
     ].filter(Boolean);
 
-    const effectiveTemplateId = 'tmpl-cgcn-1a';
-    const effectiveTemplateCode = 'Mẫu 1a-TT.CGCN';
-    const effectiveTemplateTitle =
-      'Tờ trình về việc chuyển giao tri thức từ kết quả đề tài nghiên cứu';
+    const proposalTemplate = pairedTemplate(dossier, '1');
+    const effectiveTemplateId = proposalTemplate.id;
+    const effectiveTemplateCode = proposalTemplate.code;
+    const effectiveTemplateTitle = proposalTemplate.title;
 
     const docGen = await documentGeneratorService.generateVersionedDocuments({
       code: dossier.code,
-      formData: sanitized1a,
+      formData: proposalTemplate.key.endsWith('a') ? sanitized1a : { ...preservedFormData2a, ...sanitized1a },
       templateId: effectiveTemplateId,
       templateCode: effectiveTemplateCode,
       templateTitle: effectiveTemplateTitle,
@@ -441,15 +450,15 @@ export const dossierService = {
       sanitized1a.ten_de_tai ||
       dossier.ten_de_tai ||
       'Hồ sơ chuyển giao tri thức và công nghệ';
-    const newTitle = `Bộ hồ sơ kép CGCN: “${topicTitle}” (Mẫu 1a & 2a)`;
+    const newTitle = `Bộ hồ sơ kép CGCN: “${topicTitle}” (Mẫu ${pairedTemplate(dossier, '1').key} & ${pairedTemplate(dossier, '2').key})`;
 
     const currentTimeline = Array.isArray(dossier.timeline_logs) ? [...dossier.timeline_logs] : [];
     currentTimeline.push({
       step: 1,
       status: 'SUBMITTED',
-      title: `Đã nộp lại Biểu mẫu 1a (Phiên bản v${nextVersion})`,
+      title: `Đã nộp lại Biểu mẫu ${proposalKey} (Phiên bản v${nextVersion})`,
       timestamp: new Date().toISOString(),
-      note: `Thầy/Cô đã cập nhật và nộp lại Biểu mẫu 1a (v${nextVersion}). Biểu mẫu 2a giữ nguyên phiên bản đã nộp.`,
+      note: `Thầy/Cô đã cập nhật và nộp lại Biểu mẫu ${proposalKey} (v${nextVersion}). Biểu mẫu ${planKey} giữ nguyên phiên bản đã nộp.`,
     });
 
     const updated = await dossierRepository.update(id, {
@@ -487,7 +496,7 @@ export const dossierService = {
       generatedPdfPath: docGen.generatedPdfUrl,
       editedById: user?.id || dossier.user_id,
       editedByName: actorName,
-      changeSummary: `Chỉnh sửa và nộp lại độc lập Biểu mẫu 1a (Phiên bản v${nextVersion})${diffLabel1a}`,
+      changeSummary: `Chỉnh sửa và nộp lại độc lập Biểu mẫu ${proposalKey} (Phiên bản v${nextVersion})${diffLabel1a}`,
     });
 
     await auditRepository.create({
@@ -498,22 +507,22 @@ export const dossierService = {
       action: 'RESUBMIT',
       fromStatus: prevStatus,
       toStatus: 'SUBMITTED',
-      notes: `Thầy/Cô nộp lại độc lập Biểu mẫu 1a (v${nextVersion})${diffLabel1a}. Biểu mẫu 2a giữ nguyên phiên bản đã nộp.`,
+      notes: `Thầy/Cô nộp lại độc lập Biểu mẫu ${proposalKey} (v${nextVersion})${diffLabel1a}. Biểu mẫu ${planKey} giữ nguyên phiên bản đã nộp.`,
     });
 
     await emailService.sendEmail({
       dossierId: dossier.id,
       recipientEmail: config.smtp.adminNotificationEmail,
       recipientName: 'Cô Admin (Phòng KH&CN)',
-      subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code}: Đã nộp lại Biểu mẫu 1a (Phiên bản v${nextVersion})`,
+      subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code}: Đã nộp lại Biểu mẫu ${proposalKey} (Phiên bản v${nextVersion})`,
       content: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
           <h3 style="color: #1e3a8a;">Kính gửi Cô Admin (Phòng KH&CN),</h3>
-          <p>Thầy/Cô <b>${actorName}</b> vừa hoàn tất chỉnh sửa và <b>Nộp lại Biểu mẫu 1a (Tờ trình)</b> cho hồ sơ mã <b>${dossier.code}</b> (<b>Phiên bản v${nextVersion}</b>).</p>
-          <p>Biểu mẫu 2a được giữ nguyên phiên bản đã nộp trước đó. Kính mời Cô Admin vào kiểm tra và xét duyệt.</p>
+          <p>Thầy/Cô <b>${actorName}</b> vừa hoàn tất chỉnh sửa và <b>Nộp lại Biểu mẫu ${proposalKey} (Tờ trình)</b> cho hồ sơ mã <b>${dossier.code}</b> (<b>Phiên bản v${nextVersion}</b>).</p>
+          <p>Biểu mẫu ${planKey} được giữ nguyên phiên bản đã nộp trước đó. Kính mời Cô Admin vào kiểm tra và xét duyệt.</p>
         </div>
       `,
-      stepName: `Bước 2B - Nộp lại Biểu mẫu 1a (v${nextVersion})`,
+      stepName: `Bước 2B - Nộp lại Biểu mẫu ${proposalKey} (v${nextVersion})`,
     });
 
     return updated;
@@ -525,6 +534,8 @@ export const dossierService = {
   async resubmit2a(id, rawFormData2a, user) {
     const dossier = await dossierRepository.findById(id);
     if (!dossier) throw new Error('Không tìm thấy hồ sơ');
+    const proposalKey = pairedTemplate(dossier, '1').key;
+    const planKey = pairedTemplate(dossier, '2').key;
 
     const prevStatus = dossier.status;
     const prevVersion = Number(dossier.current_version || 1);
@@ -549,9 +560,9 @@ export const dossierService = {
     currentTimeline.push({
       step: 1,
       status: 'SUBMITTED',
-      title: `Đã nộp lại Biểu mẫu 2a (Phiên bản v${nextVersion})`,
+      title: `Đã nộp lại Biểu mẫu ${planKey} (Phiên bản v${nextVersion})`,
       timestamp: new Date().toISOString(),
-      note: `Thầy/Cô đã cập nhật và nộp lại Biểu mẫu 2a (v${nextVersion}). Biểu mẫu 1a giữ nguyên phiên bản đã nộp.`,
+      note: `Thầy/Cô đã cập nhật và nộp lại Biểu mẫu ${planKey} (v${nextVersion}). Biểu mẫu ${proposalKey} giữ nguyên phiên bản đã nộp.`,
     });
 
     const updated = await dossierRepository.update(id, {
@@ -581,7 +592,7 @@ export const dossierService = {
       generatedPdfPath: dossier.generated_pdf_path || '',
       editedById: user?.id || dossier.user_id,
       editedByName: actorName,
-      changeSummary: `Chỉnh sửa và nộp lại độc lập Biểu mẫu 2a (Phiên bản v${nextVersion})${diffLabel2a}`,
+      changeSummary: `Chỉnh sửa và nộp lại độc lập Biểu mẫu ${planKey} (Phiên bản v${nextVersion})${diffLabel2a}`,
     });
 
     await auditRepository.create({
@@ -592,7 +603,7 @@ export const dossierService = {
       action: 'RESUBMIT',
       fromStatus: prevStatus,
       toStatus: 'SUBMITTED',
-      notes: `Thầy/Cô nộp lại độc lập Biểu mẫu 2a (v${nextVersion})${diffLabel2a}. Biểu mẫu 1a giữ nguyên phiên bản đã nộp.`,
+      notes: `Thầy/Cô nộp lại độc lập Biểu mẫu ${planKey} (v${nextVersion})${diffLabel2a}. Biểu mẫu ${proposalKey} giữ nguyên phiên bản đã nộp.`,
     });
 
     return updated;
@@ -661,18 +672,20 @@ export const dossierService = {
       dossier.precheck_pdf_url,
     ].filter(Boolean);
 
-    const isMau2a =
+    const selectedOfficial = officialTemplate(dossier);
+    const selectedVariant = selectedOfficial && !selectedOfficial.key.endsWith('a') ? selectedOfficial : null;
+    const isMau2a = selectedVariant ? selectedVariant.key.startsWith('2') :
       String(dossier.template_id || dossier.templateId).includes('2a') ||
       String(dossier.templateCode).includes('2a') ||
       String(dossier.title || dossier.templateTitle).toLowerCase().includes('kế hoạch') ||
       String(dossier.title || dossier.templateTitle).toLowerCase().includes('ke hoach') ||
       Boolean(mergedFormData.plan_code || mergedFormData.product_name);
 
-    const effectiveTemplateId = isMau2a ? 'tmpl-cgcn-2a' : (dossier.template_id || dossier.templateId || 'tmpl-cgcn-1a');
-    const effectiveTemplateCode = isMau2a ? 'Mẫu 2a-KH.CGCN' : (dossier.templateCode || 'Mẫu 1a-TT.CGCN');
-    const effectiveTemplateTitle = isMau2a
+    const effectiveTemplateId = selectedVariant?.id || (isMau2a ? 'tmpl-cgcn-2a' : (dossier.template_id || dossier.templateId || 'tmpl-cgcn-1a'));
+    const effectiveTemplateCode = selectedVariant?.code || (isMau2a ? 'Mẫu 2a-KH.CGCN' : (dossier.templateCode || 'Mẫu 1a-TT.CGCN'));
+    const effectiveTemplateTitle = selectedVariant?.title || (isMau2a
       ? 'Kế hoạch tổ chức chuyển giao công nghệ trong trường'
-      : (dossier.templateTitle || dossier.title || 'Tờ trình về việc chuyển giao tri thức từ kết quả đề tài nghiên cứu');
+      : (dossier.templateTitle || dossier.title || 'Tờ trình về việc chuyển giao tri thức từ kết quả đề tài nghiên cứu'));
 
     const newTitle = isMau2a
       ? (mergedFormData.product_name
@@ -794,39 +807,41 @@ export const dossierService = {
       sanitizeStringValue(reviewNotes) ||
       `Hồ sơ phiên bản v${currentVer} đạt chuẩn thể thức và nội dung quy định.`;
 
+    const proposalTemplate = pairedTemplate(dossier, '1');
+    const planTemplate = pairedTemplate(dossier, '2');
     const currentFormData = dossier.form_data || dossier.formData || {};
     const formData1a = {
       ...currentFormData,
       ...(dossier.form_data_1a || dossier.formData1a || {}),
       _signatureConfig: dossier.signature_config || dossier.signatureConfig || null,
-      templateId: 'tmpl-cgcn-1a',
-      templateCode: 'Mẫu 1a-TT.CGCN',
+      templateId: proposalTemplate.id,
+      templateCode: proposalTemplate.code,
     };
     const formData2a = {
       ...currentFormData,
       ...(dossier.form_data_2a || dossier.formData2a || {}),
       _signatureConfig: dossier.signature_config || dossier.signatureConfig || null,
-      templateId: 'tmpl-cgcn-2a',
-      templateCode: 'Mẫu 2a-KH.CGCN',
+      templateId: planTemplate.id,
+      templateCode: planTemplate.code,
     };
 
-    // Sinh đầy đủ 2 file PDF riêng biệt cho Mẫu 1a (Tờ trình) và Mẫu 2a (Kế hoạch) theo cấu hình phê duyệt của Admin
+    // Sinh hai PDF theo đúng cặp mẫu và cấu hình phê duyệt của Admin
     const latestDocGen1a = await documentGeneratorService.generateVersionedDocuments({
-      code: `${dossier.code}-1a`,
+      code: `${dossier.code}-${proposalTemplate.key}`,
       formData: formData1a,
-      templateId: 'tmpl-cgcn-1a',
-      templateCode: 'Mẫu 1a-TT.CGCN',
-      templateTitle: 'Tờ trình về việc chuyển giao tri thức từ kết quả đề tài nghiên cứu',
+      templateId: proposalTemplate.id,
+      templateCode: proposalTemplate.code,
+      templateTitle: proposalTemplate.title,
       version: currentVer,
       previousFiles: [],
     });
 
     const latestDocGen2a = await documentGeneratorService.generateVersionedDocuments({
-      code: `${dossier.code}-2a`,
+      code: `${dossier.code}-${planTemplate.key}`,
       formData: formData2a,
-      templateId: 'tmpl-cgcn-2a',
-      templateCode: 'Mẫu 2a-KH.CGCN',
-      templateTitle: 'Kế hoạch tổ chức chuyển giao công nghệ trong trường',
+      templateId: planTemplate.id,
+      templateCode: planTemplate.code,
+      templateTitle: planTemplate.title,
       version: currentVer,
       previousFiles: [],
     });
@@ -866,38 +881,38 @@ export const dossierService = {
       action: 'APPROVE_VALIDATED',
       fromStatus: prevStatus,
       toStatus: 'VALIDATED',
-      notes: `Admin nhấn Duyệt (VALIDATED) cho phiên bản v${currentVer}. Đã chốt 2 file PDF chuẩn (Mẫu 1a & Mẫu 2a) v${currentVer} và ghi nhận thông báo email kèm attachment.`,
+      notes: `Admin nhấn Duyệt (VALIDATED) cho phiên bản v${currentVer}. Đã chốt 2 file PDF chuẩn (Mẫu ${proposalTemplate.key} & Mẫu ${planTemplate.key}) v${currentVer} và ghi nhận thông báo email kèm attachment.`,
     });
 
     await emailService.sendEmail({
       dossierId: dossier.id,
       recipientEmail: applicantEmail,
       recipientName: applicantName,
-      subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code} (v${currentVer}) ĐÃ ĐƯỢC DUYỆT - Kèm PDF Mẫu 1a & Mẫu 2a đi trình ký`,
+      subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code} (v${currentVer}) ĐÃ ĐƯỢC DUYỆT - Kèm PDF Mẫu ${proposalTemplate.key} & Mẫu ${planTemplate.key} đi trình ký`,
       content: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
           <h3 style="color: #1e3a8a;">Kính gửi Thầy/Cô ${applicantName},</h3>
           <p>Hồ sơ CGCN mã <b>${dossier.code}</b> (<b>Phiên bản v${currentVer}</b>) đã được Cô Admin xét duyệt <b>ĐÃ HỢP LỆ (VALIDATED)</b>.</p>
-          <p>Hai file PDF chuẩn (<b>Mẫu 1a - Tờ trình</b> và <b>Mẫu 2a - Kế hoạch</b>) của phiên bản <b>v${currentVer}</b> theo cấu hình duyệt của Admin đã được <b>đính kèm trực tiếp trong email này</b>.</p>
+          <p>Hai file PDF chuẩn (<b>Mẫu ${proposalTemplate.key} - Tờ trình</b> và <b>Mẫu ${planTemplate.key} - Kế hoạch</b>) của phiên bản <b>v${currentVer}</b> theo cấu hình duyệt của Admin đã được <b>đính kèm trực tiếp trong email này</b>.</p>
           <div style="background: #eff6ff; border-left: 4px solid #3b82f6; padding: 12px; margin: 16px 0;">
             <b>Hướng dẫn bước tiếp theo:</b>
             <ol style="margin: 8px 0 0 16px; padding: 0;">
-              <li>Tải 2 file PDF chuẩn (Mẫu 1a & Mẫu 2a) đính kèm trong email (hoặc bấm nút <b>"Tải PDF Mẫu 1a" / "Tải PDF Mẫu 2a"</b> trên trang Chi tiết đơn).</li>
+              <li>Tải 2 file PDF chuẩn (Mẫu ${proposalTemplate.key} & Mẫu ${planTemplate.key}) đính kèm trong email (hoặc bấm nút <b>"Tải PDF Mẫu ${proposalTemplate.key}" / "Tải PDF Mẫu ${planTemplate.key}"</b> trên trang Chi tiết đơn).</li>
               <li>Đem trình ký Lãnh đạo Khoa / Phòng ban.</li>
               <li>Sau khi có chữ ký phòng ban, vào khung thao tác bên phải trên trang Chi tiết đơn để <b>Upload lại file đã ký + minh chứng</b>.</li>
             </ol>
           </div>
         </div>
       `,
-      stepName: `Bước 3 - Duyệt hợp lệ & Gửi PDF 1a + 2a (v${currentVer})`,
+      stepName: `Bước 3 - Duyệt hợp lệ & Gửi PDF ${proposalTemplate.key} + ${planTemplate.key} (v${currentVer})`,
       attachments: [
         {
-          filename: `${dossier.code}_Mau_1a_v${currentVer}.pdf`,
+          filename: `${dossier.code}_Mau_${proposalTemplate.key}_v${currentVer}.pdf`,
           path: latestDocGen1a.generatedPdfPath,
           contentType: 'application/pdf',
         },
         {
-          filename: `${dossier.code}_Mau_2a_v${currentVer}.pdf`,
+          filename: `${dossier.code}_Mau_${planTemplate.key}_v${currentVer}.pdf`,
           path: latestDocGen2a.generatedPdfPath,
           contentType: 'application/pdf',
         },
@@ -1234,18 +1249,19 @@ export const dossierService = {
 
     const requestedCheck = `${overrideData.templateId || ''} ${overrideData.templateCode || ''} ${overrideData.templateTitle || ''} ${overrideData.formTarget || ''}`.toLowerCase();
     let isMau2a = false;
-    if (requestedCheck.includes('1a') || requestedCheck.includes('tờ trình') || requestedCheck.includes('to trinh')) {
+    if (/(?:^|[^a-z0-9])1[a-d](?=$|[^a-z0-9])/.test(requestedCheck) || requestedCheck.includes('tờ trình') || requestedCheck.includes('to trinh')) {
       isMau2a = false;
-    } else if (requestedCheck.includes('2a') || requestedCheck.includes('kế hoạch') || requestedCheck.includes('ke hoach')) {
+    } else if (/(?:^|[^a-z0-9])2[a-d](?=$|[^a-z0-9])/.test(requestedCheck) || requestedCheck.includes('kế hoạch') || requestedCheck.includes('ke hoach')) {
       isMau2a = true;
     } else {
       const fallbackCheck = `${dossier?.template_id || ''} ${dossier?.templateCode || ''} ${dossier?.title || ''}`.toLowerCase();
       isMau2a =
-        fallbackCheck.includes('2a') ||
+        /(?:^|[^a-z0-9])2[a-d](?=$|[^a-z0-9])/.test(fallbackCheck) ||
         fallbackCheck.includes('kế hoạch') ||
         fallbackCheck.includes('ke hoach');
     }
 
+    const selectedTemplate = pairedTemplate(dossier, isMau2a ? '2' : '1');
     const baseForm = dossier?.form_data || dossier?.formData || {};
     const specificForm = isMau2a
       ? (dossier?.form_data_2a || dossier?.formData2a || {})
@@ -1269,11 +1285,8 @@ export const dossierService = {
       dossier?.signatureConfig ||
       null;
 
-    const templateTitle = isMau2a
-      ? 'Kế hoạch tổ chức chuyển giao công nghệ trong trường'
-      : 'Tờ trình về việc chuyển giao tri thức từ kết quả đề tài nghiên cứu';
-
-    const templateCode = isMau2a ? 'Mẫu 2a-KH.CGCN' : 'Mẫu 1a-TT.CGCN';
+    const templateTitle = selectedTemplate.title;
+    const templateCode = selectedTemplate.code;
 
     const statusUpper = String(dossier?.status || '').toUpperCase();
     const isCompleted =
@@ -1285,7 +1298,7 @@ export const dossierService = {
       code,
       {
         ...formData,
-        templateId: isMau2a ? 'tmpl-cgcn-2a' : 'tmpl-cgcn-1a',
+        templateId: selectedTemplate.id,
         templateCode,
         _signatureConfig: sigConfig,
         _version: currentVer,
@@ -1294,13 +1307,13 @@ export const dossierService = {
       },
       templateTitle,
       templateCode,
-      code+'-'+(isMau2a?'2a':'1a')+'-v'+currentVer+'-'+randomUUID()+'.pdf'
+      code+'-'+selectedTemplate.key+'-v'+currentVer+'-'+randomUUID()+'.pdf'
     );
 
     return {
       ...pdfRes,
       temporary: true,
-      fileName:code+'-'+(isMau2a?'2a':'1a')+'-v'+currentVer+'.pdf',
+      fileName:code+'-'+selectedTemplate.key+'-v'+currentVer+'.pdf',
       filename: pdfRes.fileName,
     };
   },

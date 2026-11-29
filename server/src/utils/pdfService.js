@@ -1,10 +1,13 @@
 import fs from 'fs';
 import path from 'path';
+import os from 'node:os';
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { config } from './config.js';
 import { sanitizeFormPayload } from './sanitizer.js';
-import { prepareRenderData, pairTwoColumns, adaptWorkshopSchedule, adaptWorkshopAssignment } from '../services/documentService.js';
+import { prepareRenderData, pairTwoColumns, adaptWorkshopSchedule, adaptWorkshopAssignment, renderDocxBuffer } from '../services/documentService.js';
+import { officialTemplate } from './templateIdentity.js';
+import { convertOffice } from '../services/officeConverter.js';
 
 const pdfDir = path.join(config.uploadDir, 'pdf');
 if (!fs.existsSync(pdfDir)) {
@@ -1147,6 +1150,20 @@ export async function generateLockedPdf(
   const fileName = customFileName || `${dossierCode}-locked.pdf`;
   if (!/^[A-Za-z0-9_.-]+$/.test(fileName)) throw new Error('Tên tệp PDF không hợp lệ.');
   const filePath = path.join(pdfDir, fileName);
+
+  const selectedTemplate = officialTemplate(templateCode) || officialTemplate(formData);
+  if (selectedTemplate && !selectedTemplate.key.endsWith('a')) {
+    // Preserve the supplied Word layout for the six additional documents.
+    const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'cgcn-template-pdf-'));
+    try {
+      const inputFile = path.join(tempDirectory, 'document.docx');
+      fs.writeFileSync(inputFile, renderDocxBuffer(formData, selectedTemplate.id, dossierCode).buffer);
+      await convertOffice(inputFile, filePath, 'pdf');
+      return { fileName, fileUrl: `/uploads/pdf/${fileName}`, filePath, fileSize: `${(fs.statSync(filePath).size / 1024).toFixed(1)} KB` };
+    } finally {
+      fs.rmSync(tempDirectory, { recursive: true, force: true });
+    }
+  }
 
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(`${dossierCode} - ${templateTitle}`);

@@ -3,7 +3,8 @@ import Docxtemplater from 'docxtemplater';
 import { saveAs } from 'file-saver';
 import { Dossier, WordTemplate } from '../types';
 import { normalizeNFC } from './textUtils';
-import { isMau2aTemplateOrDossier } from './templateUtils';
+import { isMau2aTemplateOrDossier, getPairedTemplate, getTemplateKey } from './templateUtils';
+import { additionalTemplateData } from '../../additionalTemplateData.js';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -1138,8 +1139,10 @@ export async function generateSingleDocxBlob(
   isMau1a: boolean
 ): Promise<{ blob: Blob; fileName: string }> {
   const dossier = normalizeNFC(rawDossier);
-  const outFileName = `${dossier.code}_${isMau1a ? 'Mau_1a_To_trinh' : 'Mau_2a_Ke_hoach'}.docx`;
-  const templateUrl = isMau1a ? '/templates/mau_1a_chuan.docx' : '/templates/mau_2a_chuan.docx';
+  const selectedTemplate = getPairedTemplate(dossier, isMau1a ? '1' : '2');
+  const key = getTemplateKey(selectedTemplate)!;
+  const outFileName = `${dossier.code}_Mau_${key}_${isMau1a ? 'To_trinh' : 'Ke_hoach'}.docx`;
+  const templateUrl = `/templates/mau_${key}_chuan.docx`;
 
   const resp = await fetch(templateUrl, { cache: 'no-store' });
   if (!resp.ok) {
@@ -1156,11 +1159,24 @@ export async function generateSingleDocxBlob(
     },
   });
 
-  const renderData = buildDocxRenderData(dossier, isMau1a);
+  const isAdditional = !key.endsWith('a');
+  const renderDossier = isAdditional ? {
+    ...dossier,
+    formData: {
+      ...(dossier.formData2a || dossier.form_data_2a || {}),
+      ...(dossier.formData1a || dossier.form_data_1a || {}),
+      ...(dossier.form_data || {}),
+      ...(dossier.formData || {}),
+    },
+  } : dossier;
+  const baseData = buildDocxRenderData(renderDossier, isMau1a);
+  const renderData = isAdditional
+    ? additionalTemplateData({ ...buildDocxRenderData(renderDossier, false), ...baseData }, renderDossier.formData, key, dossier.signature_config || dossier.signatureConfig)
+    : baseData;
   doc.render(renderData);
 
   // Hậu xử lý DOM OpenXML: khóa kích thước bảng (fixed dxa), cantSplit và bảo vệ chữ ký
-  applyPaginationAndSignatureProtection(doc.getZip(), dossier);
+  applyPaginationAndSignatureProtection(doc.getZip(), isAdditional ? { ...dossier, signature_config: undefined, signatureConfig: undefined } : dossier);
 
   const blob = doc.getZip().generate({
     type: 'blob',
@@ -1205,6 +1221,6 @@ export async function generateAndDownloadDocx(
 
   const isMau1a = !isMau2a;
 
-  const { blob, fileName } = await generateSingleDocxBlob(dossier, isMau1a);
+  const { blob, fileName } = await generateSingleDocxBlob({ ...dossier, templateId: rawTemplate?.id || dossier.templateId }, isMau1a);
   saveAs(blob, fileName);
 }

@@ -6,6 +6,7 @@ import {
 } from './types';
 import { isAdminUser } from './constants';
 import { getEffectiveTemplate } from './utils/templateUtils';
+import type { TemplatePair } from './utils/templatePairs';
 import { getApplicationById } from './services/api';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ToastProvider, useToast } from './contexts/ToastContext';
@@ -50,7 +51,7 @@ function AppContent() {
   const [selectedDossier, setSelectedDossier] = useState<Application | null>(null);
   const [editingDossier, setEditingDossier] = useState<Application | null>(null);
   const [templateForCreation, setTemplateForCreation] = useState<DocumentTemplate | null>(null);
-  const [templateDetailModal, setTemplateDetailModal] = useState<DocumentTemplate | null>(null);
+  const [templateDetailModal, setTemplateDetailModal] = useState<TemplatePair | null>(null);
 
   const isAdmin = isAdminUser(currentUser);
 
@@ -340,7 +341,7 @@ function AppContent() {
       {templateDetailModal && (
         <TemplateDetailModal
           isOpen={true}
-          template={templateDetailModal}
+          pair={templateDetailModal}
           onClose={() => setTemplateDetailModal(null)}
           onUseTemplate={(tmpl) => {
             setTemplateDetailModal(null);

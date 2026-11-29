@@ -254,7 +254,13 @@ INSERT IGNORE INTO `departments` (`id`,`code`,`name`,`short_name`) VALUES
 
 INSERT IGNORE INTO `document_templates` (`id`, `code`, `title`, `category`, `description`, `version`, `file_name`, `is_active`) VALUES
 ('tmpl-cgcn-1a', 'Mẫu 1a-TT.CGCN', 'Tờ trình về việc chuyển giao tri thức từ kết quả đề tài nghiên cứu', 'Đào tạo & Tri thức', 'Tờ trình trình Ban Giám hiệu Trường Đại học Y Dược Cần Thơ xin phê duyệt chuyển giao tri thức vào giảng dạy, tập huấn.', '2026.1', 'mau_1a_chuan.docx', 1),
-('tmpl-cgcn-2a', 'Mẫu 2a-KH.CGCN', 'Kế hoạch tổ chức chuyển giao công nghệ trong trường', 'Khoa học Công nghệ', 'Kế hoạch chi tiết về nhân sự, hội thảo, kinh phí và rủi ro chuyển giao công nghệ ứng dụng.', '2026.1', 'mau_2a_chuan.docx', 1);
+('tmpl-cgcn-2a', 'Mẫu 2a-KH.CGCN', 'Kế hoạch tổ chức chuyển giao công nghệ trong trường', 'Khoa học Công nghệ', 'Kế hoạch chi tiết về nhân sự, hội thảo, kinh phí và rủi ro chuyển giao công nghệ ứng dụng.', '2026.1', 'mau_2a_chuan.docx', 1),
+('tmpl-cgcn-1b', 'Mẫu 1b-TT.CGCN', 'Tờ trình chuyển giao công nghệ cho đối tác ngoài trường không lợi nhuận', 'Khoa học Công nghệ', 'Tờ trình chuyển giao công nghệ cho đối tác ngoài trường không lợi nhuận', '2026.1', 'mau_1b_chuan.docx', 1),
+('tmpl-cgcn-2b', 'Mẫu 2b-KH.CGCN', 'Kế hoạch chuyển giao công nghệ cho đối tác ngoài trường không lợi nhuận', 'Khoa học Công nghệ', 'Kế hoạch chuyển giao công nghệ cho đối tác ngoài trường không lợi nhuận', '2026.1', 'mau_2b_chuan.docx', 1),
+('tmpl-cgcn-1c', 'Mẫu 1c-TT.CGCN', 'Tờ trình thực hiện dịch vụ khoa học công nghệ cho đối tác ngoài trường', 'Khoa học Công nghệ', 'Tờ trình thực hiện dịch vụ khoa học công nghệ cho đối tác ngoài trường', '2026.1', 'mau_1c_chuan.docx', 1),
+('tmpl-cgcn-2c', 'Mẫu 2c-KH.CGCN', 'Kế hoạch thực hiện dịch vụ khoa học công nghệ cho đối tác ngoài trường', 'Khoa học Công nghệ', 'Kế hoạch thực hiện dịch vụ khoa học công nghệ cho đối tác ngoài trường', '2026.1', 'mau_2c_chuan.docx', 1),
+('tmpl-cgcn-1d', 'Mẫu 1d-TT.CGCN', 'Tờ trình chuyển giao công nghệ xuống bệnh viện trường', 'Khoa học Công nghệ', 'Tờ trình chuyển giao công nghệ xuống bệnh viện trường', '2026.1', 'mau_1d_chuan.docx', 1),
+('tmpl-cgcn-2d', 'Mẫu 2d-KH.CGCN', 'Kế hoạch chuyển giao công nghệ xuống bệnh viện trường', 'Khoa học Công nghệ', 'Kế hoạch chuyển giao công nghệ xuống bệnh viện trường', '2026.1', 'mau_2d_chuan.docx', 1);
 
 -- 3.4. Hồ sơ mẫu: Đã xóa để hệ thống bắt đầu với CSDL sạch
 

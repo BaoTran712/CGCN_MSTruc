@@ -40,7 +40,7 @@ try {
   connection=await maintenanceConnection(database);await assertSchema(connection);
   const tables=await rowsByTable();assert.equal(Object.keys(tables).length,11);
   for(const table of ['users','auth_credentials','dossiers','dossier_versions','attachments','audit_logs','email_notifications','dossier_sequences'])assert.equal(tables[table].length,0,table);
-  assert.equal(tables.document_templates.length,2);assert.equal(tables.departments.length,8);
+  assert.equal(tables.document_templates.length,8);assert.equal(tables.departments.length,8);
   assert.ok(tables.departments.every(row=>row.dean_name===null&&row.email===null&&row.phone===null));
   const[version]=await connection.query('SHOW COLUMNS FROM dossier_versions LIKE ?', ['snapshot']);assert.equal(version[0].Type,'json');
   const[mail]=await connection.query('SHOW COLUMNS FROM email_notifications');

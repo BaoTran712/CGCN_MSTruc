@@ -33,7 +33,7 @@ import { generateAndDownloadPdf } from '../utils/pdfExport';
 import { normalizeStatus } from '../services/workflowEngine';
 import { isAdminUser, OFFICIAL_TEMPLATES } from '../constants';
 import { formatDateTimeVi } from '../utils/statusHelpers';
-import { getEffectiveTemplate, isMau2aTemplateOrDossier } from '../utils/templateUtils';
+import { getEffectiveTemplate, isMau2aTemplateOrDossier, getPairedTemplate, getTemplateKey } from '../utils/templateUtils';
 
 interface DossierDetailViewProps {
   dossier: Application;
@@ -144,8 +144,10 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
   const is2a = isMau2aTemplateOrDossier(currentDossier, template);
   const effectiveTemplate = getEffectiveTemplate(currentDossier, template);
 
-  const template1a = OFFICIAL_TEMPLATES.find((t) => t.id === 'tmpl-cgcn-1a') || OFFICIAL_TEMPLATES[0];
-  const template2a = OFFICIAL_TEMPLATES.find((t) => t.id === 'tmpl-cgcn-2a') || OFFICIAL_TEMPLATES[1];
+  const template1a = getPairedTemplate(currentDossier, '1');
+  const template2a = getPairedTemplate(currentDossier, '2');
+  const proposalKey = getTemplateKey(template1a)!;
+  const planKey = getTemplateKey(template2a)!;
   const activePreviewTemplate = selectedPreviewTab === '1a' ? template1a : template2a;
 
   const previewDossierForTab = {
@@ -156,8 +158,8 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
         ? ((currentDossier as any).formData1a || {})
         : ((currentDossier as any).formData2a || {})),
     },
-    templateId: selectedPreviewTab === '1a' ? 'tmpl-cgcn-1a' : 'tmpl-cgcn-2a',
-    templateCode: selectedPreviewTab === '1a' ? 'Mẫu 1a-TT.CGCN' : 'Mẫu 2a-KH.CGCN',
+    templateId: selectedPreviewTab === '1a' ? template1a.id : template2a.id,
+    templateCode: selectedPreviewTab === '1a' ? template1a.code : template2a.code,
   };
 
   const handleRollbackVersion = async (targetVer: number) => {
@@ -492,8 +494,8 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
           formTarget: isFile2a ? '2a' : '1a',
           formData: specificFormData,
           signatureConfig: currentDossier.signature_config || currentDossier.signatureConfig || null,
-          templateId: isFile2a ? 'tmpl-cgcn-2a' : 'tmpl-cgcn-1a',
-          templateCode: isFile2a ? 'Mẫu 2a-KH.CGCN' : 'Mẫu 1a-TT.CGCN',
+          templateId: isFile2a ? template2a.id : template1a.id,
+          templateCode: isFile2a ? template2a.code : template1a.code,
         }),
       }
     );
@@ -734,9 +736,9 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                     <div className="min-w-0 flex-1 text-xs leading-relaxed">
                       <span className="font-semibold text-red-800">
                         {isOnly1aRejected
-                          ? 'Yêu cầu chỉnh sửa Biểu mẫu 1a: '
+                          ? `Yêu cầu chỉnh sửa Biểu mẫu ${proposalKey}: `
                           : isOnly2aRejected
-                          ? 'Yêu cầu chỉnh sửa Biểu mẫu 2a: '
+                          ? `Yêu cầu chỉnh sửa Biểu mẫu ${planKey}: `
                           : 'Yêu cầu chỉnh sửa từ Admin: '}
                       </span>
                       <span className="text-red-700/90 font-medium whitespace-pre-line">
@@ -758,7 +760,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                           : 'bg-slate-100 text-slate-600 border-slate-200'
                       }`}
                     >
-                      <strong>Mẫu 1a:</strong>{' '}
+                      <strong>Mẫu {proposalKey}:</strong>{' '}
                       {(status1a as string) === 'RETURNED' || ((status1a as string) !== 'RETURNED' && (status2a as string) !== 'RETURNED')
                         ? 'Mở khóa sửa'
                         : 'Chỉ xem'}
@@ -771,7 +773,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                           : 'bg-emerald-50/80 text-emerald-700 border-emerald-200/80'
                       }`}
                     >
-                      <strong>Mẫu 2a:</strong>{' '}
+                      <strong>Mẫu {planKey}:</strong>{' '}
                       {(status2a as string) === 'RETURNED' || ((status1a as string) !== 'RETURNED' && (status2a as string) !== 'RETURNED')
                         ? 'Mở khóa sửa'
                         : 'Hợp lệ (Chỉ xem)'}
@@ -787,9 +789,9 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                       <Edit className="w-3.5 h-3.5 text-amber-600" />
                       <span>
                         {isOnly1aRejected
-                          ? 'Chỉnh sửa Mẫu 1a'
+                          ? `Chỉnh sửa Mẫu ${proposalKey}`
                           : isOnly2aRejected
-                          ? 'Chỉnh sửa Mẫu 2a'
+                          ? `Chỉnh sửa Mẫu ${planKey}`
                           : 'Chỉnh sửa trên Form'}
                       </span>
                     </button>
@@ -805,9 +807,9 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                         {isResubmittingQuick
                           ? 'Đang nộp lại...'
                           : isOnly1aRejected
-                          ? `Nộp lại Mẫu 1a (v${currentVersion + 1})`
+                          ? `Nộp lại Mẫu ${proposalKey} (v${currentVersion + 1})`
                           : isOnly2aRejected
-                          ? `Nộp lại Mẫu 2a (v${currentVersion + 1})`
+                          ? `Nộp lại Mẫu ${planKey} (v${currentVersion + 1})`
                           : `Nộp lại hồ sơ (v${currentVersion + 1})`}
                       </span>
                     </button>
@@ -834,7 +836,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span>Tờ trình (Mẫu 1a)</span>
+              <span>Tờ trình (Mẫu {proposalKey})</span>
               {status1a === 'APPROVED' ? (
                 <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
                   ✓ Đã duyệt
@@ -861,7 +863,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span>Kế hoạch (Mẫu 2a)</span>
+              <span>Kế hoạch (Mẫu {planKey})</span>
               {status2a === 'APPROVED' ? (
                 <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
                   ✓ Đã duyệt
@@ -967,17 +969,17 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                           ...(currentDossier.formData || {}),
                           ...((currentDossier as any).formData1a || {}),
                         },
-                        templateId: 'tmpl-cgcn-1a',
-                        templateCode: 'Mẫu 1a-TT.CGCN',
+                        templateId: template1a.id,
+                        templateCode: template1a.code,
                       } as any,
                       template1a,
-                      `${currentDossier.code}_Mau_1a_v${currentVersion}.pdf`
+                      `${currentDossier.code}_Mau_${proposalKey}_v${currentVersion}.pdf`
                     )
                   }
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-xl shadow-xs transition-colors cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
-                  <span>1a. Tải PDF Tờ trình (Mẫu 1a)</span>
+                  <span>1a. Tải PDF Tờ trình (Mẫu {proposalKey})</span>
                 </button>
                 <button
                   type="button"
@@ -989,17 +991,17 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                           ...(currentDossier.formData || {}),
                           ...((currentDossier as any).formData2a || {}),
                         },
-                        templateId: 'tmpl-cgcn-2a',
-                        templateCode: 'Mẫu 2a-KH.CGCN',
+                        templateId: template2a.id,
+                        templateCode: template2a.code,
                       } as any,
                       template2a,
-                      `${currentDossier.code}_Mau_2a_v${currentVersion}.pdf`
+                      `${currentDossier.code}_Mau_${planKey}_v${currentVersion}.pdf`
                     )
                   }
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
-                  <span>2a. Tải PDF Kế hoạch (Mẫu 2a)</span>
+                  <span>2a. Tải PDF Kế hoạch (Mẫu {planKey})</span>
                 </button>
               </div>
 
@@ -1161,17 +1163,17 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                           ...(currentDossier.formData || {}),
                           ...((currentDossier as any).formData1a || {}),
                         },
-                        templateId: 'tmpl-cgcn-1a',
-                        templateCode: 'Mẫu 1a-TT.CGCN',
+                        templateId: template1a.id,
+                        templateCode: template1a.code,
                       } as any,
                       template1a,
-                      `${currentDossier.code}_Mau_1a_Da_Ky_Luu_Tru.pdf`
+                      `${currentDossier.code}_Mau_${proposalKey}_Da_Ky_Luu_Tru.pdf`
                     )
                   }
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition-colors cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
-                  <span>Tải PDF Mẫu 1a (Đã ký)</span>
+                  <span>Tải PDF Mẫu {proposalKey} (Đã ký)</span>
                 </button>
                 <button
                   type="button"
@@ -1183,17 +1185,17 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                           ...(currentDossier.formData || {}),
                           ...((currentDossier as any).formData2a || {}),
                         },
-                        templateId: 'tmpl-cgcn-2a',
-                        templateCode: 'Mẫu 2a-KH.CGCN',
+                        templateId: template2a.id,
+                        templateCode: template2a.code,
                       } as any,
                       template2a,
-                      `${currentDossier.code}_Mau_2a_Da_Ky_Luu_Tru.pdf`
+                      `${currentDossier.code}_Mau_${planKey}_Da_Ky_Luu_Tru.pdf`
                     )
                   }
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-xl shadow-xs transition-colors cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
-                  <span>Tải PDF Mẫu 2a (Đã ký)</span>
+                  <span>Tải PDF Mẫu {planKey} (Đã ký)</span>
                 </button>
               </div>
             </div>
@@ -1230,7 +1232,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                       : 'bg-white text-slate-600 border-slate-200'
                   }`}
                 >
-                  <strong>Mẫu 1a:</strong>{' '}
+                  <strong>Mẫu {proposalKey}:</strong>{' '}
                   {(status1a as string) === 'RETURNED' || ((status1a as string) !== 'RETURNED' && (status2a as string) !== 'RETURNED')
                     ? 'Đã trả về yêu cầu sửa'
                     : `Khóa chỉ xem (${status1a === 'APPROVED' ? 'Đã duyệt' : 'Chưa duyệt'})`}
@@ -1242,7 +1244,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                       : 'bg-white text-slate-600 border-slate-200'
                   }`}
                 >
-                  <strong>Mẫu 2a:</strong>{' '}
+                  <strong>Mẫu {planKey}:</strong>{' '}
                   {(status2a as string) === 'RETURNED' || ((status1a as string) !== 'RETURNED' && (status2a as string) !== 'RETURNED')
                     ? 'Đã trả về yêu cầu sửa'
                     : `Khóa chỉ xem (${status2a === 'APPROVED' ? 'Đã duyệt' : 'Chưa duyệt'})`}
@@ -1261,10 +1263,10 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                 {/* Nhánh A: File 1a */}
                 <div className="flex items-center justify-between gap-2 p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/80 text-xs">
                   <div>
-                    <div className="font-bold text-slate-900">Biểu mẫu 1a (Tờ trình)</div>
+                    <div className="font-bold text-slate-900">Biểu mẫu {proposalKey} (Tờ trình)</div>
                     <div className="text-[11px] mt-0.5">
                       {status1a === 'APPROVED' ? (
-                        <span className="text-emerald-700 font-semibold">✓ Đã duyệt {status2a !== 'APPROVED' && '(Chờ Mẫu 2a)'}</span>
+                        <span className="text-emerald-700 font-semibold">✓ Đã duyệt {status2a !== 'APPROVED' && `(Chờ Mẫu ${planKey})`}</span>
                       ) : (
                         <span className="text-slate-500">Chờ kiểm tra thể thức</span>
                       )}
@@ -1280,7 +1282,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                       }}
                       className="px-2.5 py-1.5 text-xs font-semibold text-amber-700 bg-white hover:bg-amber-50 border border-amber-200 rounded-lg transition-colors cursor-pointer"
                     >
-                      Trả về 1a
+                      Trả về {proposalKey}
                     </button>
                     {status1a === 'APPROVED' ? (
                       <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200">
@@ -1293,7 +1295,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                         onClick={handleApprove1a}
                         className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
                       >
-                        Duyệt 1a
+                        Duyệt {proposalKey}
                       </button>
                     )}
                   </div>
@@ -1302,10 +1304,10 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                 {/* Nhánh B: File 2a */}
                 <div className="flex items-center justify-between gap-2 p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/80 text-xs">
                   <div>
-                    <div className="font-bold text-slate-900">Biểu mẫu 2a (Kế hoạch)</div>
+                    <div className="font-bold text-slate-900">Biểu mẫu {planKey} (Kế hoạch)</div>
                     <div className="text-[11px] mt-0.5">
                       {status2a === 'APPROVED' ? (
-                        <span className="text-emerald-700 font-semibold">✓ Đã duyệt {status1a !== 'APPROVED' && '(Chờ Mẫu 1a)'}</span>
+                        <span className="text-emerald-700 font-semibold">✓ Đã duyệt {status1a !== 'APPROVED' && `(Chờ Mẫu ${proposalKey})`}</span>
                       ) : (
                         <span className="text-slate-500">Chờ kiểm tra thể thức</span>
                       )}
@@ -1321,7 +1323,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                       }}
                       className="px-2.5 py-1.5 text-xs font-semibold text-amber-700 bg-white hover:bg-amber-50 border border-amber-200 rounded-lg transition-colors cursor-pointer"
                     >
-                      Trả về 2a
+                      Trả về {planKey}
                     </button>
                     {status2a === 'APPROVED' ? (
                       <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200">
@@ -1334,7 +1336,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                         onClick={handleApprove2a}
                         className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
                       >
-                        Duyệt 2a
+                        Duyệt {planKey}
                       </button>
                     )}
                   </div>
@@ -1353,7 +1355,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                   <span>
                     {isProcessingPrecheck
                       ? 'Đang duyệt...'
-                      : 'Duyệt cả bộ hồ sơ (1a & 2a)'}
+                      : `Duyệt cả bộ hồ sơ (${proposalKey} & ${planKey})`}
                   </span>
                 </button>
 
@@ -1383,9 +1385,9 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                             : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
                         }`}
                       >
-                        <div>Trả về File 1a (Tờ trình)</div>
+                        <div>Trả về File {proposalKey} (Tờ trình)</div>
                         <div className="text-[10px] font-normal text-gray-500 mt-0.5">
-                          File 2a giữ nguyên (Chỉ xem)
+                          File {planKey} giữ nguyên (Chỉ xem)
                         </div>
                       </button>
 
@@ -1398,9 +1400,9 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                             : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
                         }`}
                       >
-                        <div>Trả về File 2a (Kế hoạch)</div>
+                        <div>Trả về File {planKey} (Kế hoạch)</div>
                         <div className="text-[10px] font-normal text-gray-500 mt-0.5">
-                          File 1a giữ nguyên (Chỉ xem)
+                          File {proposalKey} giữ nguyên (Chỉ xem)
                         </div>
                       </button>
 
@@ -1413,7 +1415,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                             : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
                         }`}
                       >
-                        <div>Trả về cả 2 file (1a &amp; 2a)</div>
+                        <div>Trả về cả 2 file ({proposalKey} &amp; {planKey})</div>
                         <div className="text-[10px] font-normal text-gray-500 mt-0.5">
                           Mở khóa sửa cả 2 file
                         </div>
@@ -1451,9 +1453,9 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                       <span>
                         Gửi yêu cầu trả về{' '}
                         {returnTarget === '1a'
-                          ? 'File 1a'
+                          ? `File ${proposalKey}`
                           : returnTarget === '2a'
-                          ? 'File 2a'
+                          ? `File ${planKey}`
                           : 'cả 2 file'}
                       </span>
                     </button>
@@ -1661,7 +1663,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                         : 'text-slate-600'
                     }`}
                   >
-                    File 1a: Tờ trình
+                    File {proposalKey}: Tờ trình
                   </button>
                   <button
                     type="button"
@@ -1672,7 +1674,7 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                         : 'text-slate-600'
                     }`}
                   >
-                    File 2a: Kế hoạch
+                    File {planKey}: Kế hoạch
                   </button>
                 </div>
 
@@ -1715,8 +1717,8 @@ export const DossierDetailView: React.FC<DossierDetailViewProps> = ({
                         ? ((currentDossier as any).formData1a || {})
                         : ((currentDossier as any).formData2a || {})),
                     },
-                    templateId: printPreviewTab === '1a' ? 'tmpl-cgcn-1a' : 'tmpl-cgcn-2a',
-                    templateCode: printPreviewTab === '1a' ? 'Mẫu 1a-TT.CGCN' : 'Mẫu 2a-KH.CGCN',
+                    templateId: printPreviewTab === '1a' ? template1a.id : template2a.id,
+                    templateCode: printPreviewTab === '1a' ? template1a.code : template2a.code,
                   }}
                   template={printPreviewTab === '1a' ? template1a : template2a}
                 />

@@ -4,8 +4,17 @@ import path from 'node:path';
 import { schemaTables, assertSchema } from '../config/schema.js';
 import { serverRoot } from '../config/env.js';
 import { identifier, snapshotDatabase } from './maintenance.js';
+import { officialTemplates } from '../utils/templateIdentity.js';
 
 export const migrationVersion = '20261116_production_storage';
+async function seedAdditionalTemplates(connection) {
+  for (const template of officialTemplates.filter(item => !item.key.endsWith('a'))) {
+    await connection.query(
+      'INSERT IGNORE INTO document_templates (id,code,title,category,description,version,file_name,is_active) VALUES (?,?,?,?,?,?,?,1)',
+      [template.id,template.code,template.title,'Khoa học Công nghệ',template.title,'2026.1',template.fileName]
+    );
+  }
+}
 async function columns(connection, table) {
   const [rows] = await connection.query('SHOW COLUMNS FROM ' + identifier(table));
   return new Map(rows.map(row => [row.Field, row]));
@@ -36,7 +45,7 @@ export async function migrate(connection, { backup = true, copyUploads = true } 
     }
     await connection.query('CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(80) PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)');
     const [done] = await connection.query('SELECT version FROM schema_migrations WHERE version = ?', [migrationVersion]);
-    if (done.length) { await assertSchema(connection); await normalizeUploadUrls(connection); return { alreadyApplied: true, backupFile }; }
+    if (done.length) { await assertSchema(connection); await seedAdditionalTemplates(connection); await normalizeUploadUrls(connection); return { alreadyApplied: true, backupFile }; }
     const timestamps = [];
     for (const table of ['users','dossiers']) {
       if (tables.some(row => Object.values(row)[0] === table)) {
@@ -86,9 +95,10 @@ export async function migrate(connection, { backup = true, copyUploads = true } 
     if (auditCols.get('id').Type.startsWith('int') || auditCols.get('id').Type.startsWith('bigint')) await connection.query('ALTER TABLE audit_logs MODIFY id VARCHAR(50) NOT NULL');
     if (auditCols.has('comment')) await connection.query('UPDATE audit_logs SET notes = COALESCE(notes,comment)');
 
-    // Seed the two official templates only. Existing users and their roles remain untouched.
+    // Seed official templates only. Existing users and their roles remain untouched.
     const templateSeed = schema.match(/INSERT(?: IGNORE)? INTO \x60document_templates\x60[\s\S]*?;/)?.[0];
     if (templateSeed) await connection.query(templateSeed.replace(/^INSERT(?: IGNORE)? INTO/, 'INSERT IGNORE INTO'));
+    await seedAdditionalTemplates(connection);
     const [departmentCount] = await connection.query('SELECT COUNT(*) AS count FROM departments');
     if (!Number(departmentCount[0].count)) {
       const seed = schema.match(/INSERT(?: IGNORE)? INTO \x60departments\x60[\s\S]*?;/)?.[0];

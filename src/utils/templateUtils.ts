@@ -1,6 +1,22 @@
 import { DocumentTemplate, Application } from '../types';
 import { OFFICIAL_TEMPLATES } from '../constants/templates';
 
+export function getTemplateKey(value?: Record<string, any> | string | null): string | null {
+  const values = value && typeof value === 'object'
+    ? [value.templateId, value.template_id, value.templateCode, value.template_code, value.id, value.code]
+    : [value];
+  for (const candidate of values) {
+    const match = String(candidate || '').toLowerCase().match(/(?:^|[^a-z0-9])([12][a-d])(?=$|[^a-z0-9])/);
+    if (match) return match[1];
+  }
+  return null;
+}
+
+export function getPairedTemplate(value: Record<string, any> | null | undefined, kind: '1' | '2'): DocumentTemplate {
+  const variant = (getTemplateKey(value) || '1a')[1];
+  return OFFICIAL_TEMPLATES.find(template => template.id === `tmpl-cgcn-${kind}${variant}`)!;
+}
+
 /**
  * Kiểm tra xem hồ sơ hoặc biểu mẫu có phải là Mẫu 2a (Kế hoạch CGCN) hay không.
  * Phân biệt tuyệt đối giữa Mẫu 1a (Tờ trình) và Mẫu 2a (Kế hoạch).
@@ -9,6 +25,8 @@ export function isMau2aTemplateOrDossier(
   dossierOrPayload?: Partial<Application> | Record<string, any> | null,
   template?: Partial<DocumentTemplate> | null
 ): boolean {
+  const explicitKey = getTemplateKey(template) || getTemplateKey(dossierOrPayload);
+  if (explicitKey) return explicitKey[0] === '2';
   // 1. Kiểm tra trực tiếp template được truyền vào
   if (template) {
     const tId = String(template.id || '').toLowerCase();
@@ -61,6 +79,9 @@ export function getEffectiveTemplate(
   dossierOrPayload?: Partial<Application> | Record<string, any> | null,
   passedTemplate?: Partial<DocumentTemplate> | null
 ): DocumentTemplate {
+  const explicitKey = getTemplateKey(passedTemplate) || getTemplateKey(dossierOrPayload);
+  const explicitTemplate = OFFICIAL_TEMPLATES.find(item => item.id === `tmpl-cgcn-${explicitKey}`);
+  if (explicitTemplate) return { ...explicitTemplate, ...(getTemplateKey(passedTemplate) === explicitKey ? passedTemplate : {}) } as DocumentTemplate;
   const is2a = isMau2aTemplateOrDossier(dossierOrPayload, passedTemplate);
 
   if (passedTemplate && passedTemplate.id) {

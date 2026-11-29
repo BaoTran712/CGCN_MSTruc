@@ -15,6 +15,11 @@ test('tunnel reuse requires correct executable, command and creation time', () =
   assert.equal(matchesTunnelProcess(state,{...actual,startedAt:'2026-11-17T02:00:00.000Z'},binary),false);
   assert.equal(matchesTunnelProcess(state,{...actual,commandLine:binary+' tunnel --url http://127.0.0.1:8000'},binary),false);
   assert.equal(matchesTunnelProcess({...state,processStartedAt:actual.startedAt},actual,binary),true);
+  assert.equal(matchesTunnelProcess(state,{...actual,commandLine:actual.commandLine.replace(':5001 ',':50010 ')},binary),false);
+  const devActual={...actual,commandLine:actual.commandLine.replace(':5001 ',':3000 ')};
+  assert.equal(matchesTunnelProcess(state,devActual,binary,'http://127.0.0.1:3000'),true);
+  assert.equal(matchesTunnelProcess(state,actual,binary,'http://127.0.0.1:3000'),false);
+  assert.equal(matchesTunnelProcess({...state,backend:'http://127.0.0.1:5001'},devActual,binary,'http://127.0.0.1:3000'),false);
 });
 
 test('missing historical file returns useful 404 without leaking filesystem path', async () => {

@@ -39,6 +39,29 @@ async function frontend(entry='src/services/api.ts'){
  await module.evaluate();
  return {api:module.namespace,storage,values,events,calls,transport};
 }
+
+test('all four template pairs reuse the original form fields and sections',async()=>{
+ const {api}=await frontend('src/constants/templates.ts');
+ const templates=api.OFFICIAL_TEMPLATES;
+ assert.equal(templates.length,8);
+ for(const variant of ['b','c','d'])for(const kind of ['1','2']){
+  const baseline=templates.find(template=>template.id===`tmpl-cgcn-${kind}a`);
+  const additional=templates.find(template=>template.id===`tmpl-cgcn-${kind}${variant}`);
+  assert.equal(additional.fields,baseline.fields);
+  assert.equal(additional.sections,baseline.sections);
+ }
+});
+
+test('selecting either document retains its transfer pair and document kind',async()=>{
+ const {api}=await frontend('src/utils/templateUtils.ts');
+ for(const variant of ['a','b','c','d'])for(const kind of ['1','2']){
+  const dossier={templateId:`tmpl-cgcn-${kind}${variant}`,formData:{product_name:'Sản phẩm',receiver_needs:'Nhu cầu'}};
+  assert.equal(api.isMau2aTemplateOrDossier(dossier),kind==='2');
+  assert.equal(api.getEffectiveTemplate(dossier).id,dossier.templateId);
+  assert.equal(api.getPairedTemplate(dossier,'1').id,`tmpl-cgcn-1${variant}`);
+  assert.equal(api.getPairedTemplate(dossier,'2').id,`tmpl-cgcn-2${variant}`);
+ }
+});
 test('password hashing uses unique salts, verifies correctly and rejects invalid inputs',async()=>{
  const one=await hashPassword('A-strong-password-123');
  const two=await hashPassword('A-strong-password-123');

@@ -5,6 +5,8 @@ import { fileURLToPath } from 'url';
 import PizZip from 'pizzip';
 import Docxtemplater from 'docxtemplater';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
+import { officialTemplate } from '../utils/templateIdentity.js';
+import { additionalTemplateData } from '../../../additionalTemplateData.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,6 +26,14 @@ function ensureUploadDir() {
  * Chỉ chấp nhận file chuẩn ECMA-376 .docx (ZIP magic 50 4B 03 04), tuyệt đối không dùng .doc nhị phân
  */
 export function findTemplateFile(templateId = '') {
+  const official = officialTemplate(templateId);
+  if (official && !official.key.endsWith('a')) {
+    const filePath = path.resolve(__dirname, '../../templates', official.fileName);
+    if (!fs.existsSync(filePath) || fs.readFileSync(filePath).subarray(0, 4).toString('hex') !== '504b0304') {
+      throw new Error(`Không tìm thấy file mẫu Word: ${official.code}`);
+    }
+    return { filePath, is1a: official.key.startsWith('1') };
+  }
   // 1. Kiểm tra trực tiếp nếu templateId là đường dẫn file .docx tồn tại
   if (typeof templateId === 'string' && templateId.endsWith('.docx') && fs.existsSync(templateId)) {
     try {
@@ -1070,7 +1080,11 @@ export function renderDocxBuffer(formData = {}, templateId = 'tmpl-cgcn-2a', cod
     },
   });
 
-  const renderData = prepareRenderData(code, formData, is1a);
+  const selectedTemplate = officialTemplate(templateId);
+  const baseData = prepareRenderData(code, formData, is1a);
+  const renderData = selectedTemplate && !selectedTemplate.key.endsWith('a')
+    ? additionalTemplateData({ ...prepareRenderData(code, formData, false), ...baseData }, formData, selectedTemplate.key)
+    : baseData;
   doc.render(renderData);
 
   // Hậu xử lý DOM (Step 4: Anti-Skew & Signature Protection)

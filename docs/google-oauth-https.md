@@ -1,5 +1,24 @@
 # Google Sign-In qua HTTPS — 16/11/2026
 
+## Tự động khi chạy development — 20/11/2026
+
+Chạy `npm run dev:all` để mở frontend, backend và Cloudflare Quick Tunnel vào Vite cổng 3000. URL HTTPS in ở dòng **Chia sẻ / Google** phục vụ cả giao diện, `/api` và `/uploads` qua proxy cùng origin. Máy khác mở chính URL này để dùng ứng dụng.
+
+- Thêm URL in ra vào **Authorized JavaScript origins** của đúng OAuth client trên Google Cloud. Không thêm đường dẫn `/api`. Client ID vẫn phải trùng giữa root `.env` và `server/.env`.
+- Danh sách sao chép: `.local/dev-google-origins.txt`. Localhost development dùng `http://localhost` và `http://localhost:3000`.
+- Lệnh tự truyền `APP_URL` và `ALLOWED_ORIGINS` vào backend trước khi khởi động, chỉ cho Vite chấp nhận đúng hostname tunnel và dùng API `/api`. Không cần sửa `server/.env` hoặc khởi động backend lần nữa.
+- Tunnel development có manifest/log riêng: `.local/dev-tunnel-process.json`, `.local/dev-tunnel.stderr.log`, `.local/dev-tunnel.stdout.log`. Không thay tunnel production cổng 5001 ở phần bên dưới.
+- Ctrl+C dừng frontend/backend và các tiến trình con. Tunnel được giữ chạy nền để lần `dev:all` kế tiếp tái sử dụng URL đã đăng ký. Khi ứng dụng dừng, tunnel không còn phục vụ được ứng dụng.
+- Nếu tunnel đã dừng hoặc máy khởi động lại, Quick Tunnel tạo URL mới: thêm origin mới vào Google Cloud rồi mở URL mới. Muốn tên miền cố định qua các lần khởi động máy, cần Cloudflare Tunnel có cấu hình và tên miền của bạn.
+- Nếu cổng 3000 hoặc cổng backend đã bị chiếm, lệnh báo lỗi và dừng để tránh chia sẻ nhầm dịch vụ.
+- Vite chặn truy cập trực tiếp `.env`, `.local`, `server` và `backups`; file upload vẫn đi qua `/uploads` của backend để kiểm tra quyền. `npm run test:dev` kiểm tra bằng backend giả trên loopback, không tạo tunnel hoặc truy cập dữ liệu thật.
+
+Máy này dùng binary `.local/bin/cloudflared.exe` và checksum trong `.local/cloudflared-release.json` đã chuẩn bị từ bản phát hành chính thức. Các tệp `.local` không nằm trong Git; nếu chuyển máy, cần chuẩn bị lại binary và manifest checksum trước khi chạy.
+
+Cloudflare cấp URL Quick Tunnel tạm thời: [tài liệu Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). Google yêu cầu đăng ký origin của website: [hướng dẫn Google Identity Services](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid).
+
+## Tunnel backend/production đã có
+
 Đã tạo URL HTTPS riêng cho CGCN và người dùng đã xác nhận đăng nhập Google thành công. Lấy URL đang dùng bằng `npm run share:https` hoặc đọc `.local/google-origins.txt`; không dùng lại một URL Quick Tunnel cũ trong lịch sử chat.
 
 Máy A và máy B đều mở URL này. Cloudflare Tunnel chuyển yêu cầu tới backend http://127.0.0.1:5001 trên máy chủ hiện tại; cả hai phiên dùng chung MySQL.

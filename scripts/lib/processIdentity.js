@@ -12,10 +12,11 @@ export async function readProcessIdentity(pid) {
   return stdout.trim()?JSON.parse(stdout):null;
 }
 
-export function matchesTunnelProcess(state, actual, binary) {
+export function matchesTunnelProcess(state, actual, binary, target = 'http://127.0.0.1:5001') {
   if(!actual || Number(actual.pid)!==Number(state.pid) || !actual.executable)return false;
   if(path.resolve(actual.executable).toLowerCase()!==path.resolve(binary).toLowerCase())return false;
-  if(!actual.commandLine?.includes('--url http://127.0.0.1:5001'))return false;
+  if(!actual.commandLine?.split(/\s+/).some((arg,index,args)=>arg==='--url' && args[index+1]===target))return false;
+  if(state.backend && state.backend!==target)return false;
   if(state.processStartedAt)return state.processStartedAt===actual.startedAt;
   // Old manifests stored the time immediately after spawn. A recycled PID must
   // not make an unrelated process look like the tunnel from that manifest.

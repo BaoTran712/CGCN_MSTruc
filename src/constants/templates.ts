@@ -1,4 +1,5 @@
 import { DocumentTemplate } from '../types';
+import templateCatalog from '../../templateCatalog.js';
 
 export const OFFICIAL_TEMPLATES: DocumentTemplate[] = [
   {
@@ -597,3 +598,14 @@ export const OFFICIAL_TEMPLATES: DocumentTemplate[] = [
     ],
   },
 ];
+
+// Reuse the existing proposal/plan fields, field IDs, defaults and sections verbatim.
+// Selecting a different transfer route only changes the document identities/files.
+OFFICIAL_TEMPLATES.push(...templateCatalog.filter(item => !item.key.endsWith('a')).map(item => ({
+  ...OFFICIAL_TEMPLATES[item.key.startsWith('1') ? 0 : 1],
+  ...item,
+  category: 'Khoa học Công nghệ' as const,
+  description: item.title,
+  downloadsCount: 0,
+  updatedAt: '2026-11-23',
+})));
