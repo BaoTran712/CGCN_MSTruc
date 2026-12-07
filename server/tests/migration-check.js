@@ -22,14 +22,23 @@ try {
   const second=await migrate(clone,{backup:false});
   assert.equal(second.alreadyApplied,true);
   let preservedRows=0;
+  const pkFieldFor = (table, row) => {
+    if ('id' in row) return 'id';
+    if ('user_id' in row) return 'user_id';
+    if ('email' in row) return 'email';
+    if ('year' in row) return 'year';
+    if ('version' in row) return 'version';
+    return Object.keys(row)[0];
+  };
   for(const [table,snapshot] of Object.entries(backup.snapshot.tables)){
     const [rows]=await clone.query('SELECT * FROM '+identifier(table));
     assert.equal(rows.length,snapshot.rows.length,table+' row count');
     for(const old of snapshot.rows){
-      const current=rows.find(row=>String(row.id)===String(old.id));
-      assert.ok(current,table+' preserved primary key');
+      const pk=pkFieldFor(table,old);
+      const current=rows.find(row=>String(row[pk])===String(old[pk]));
+      assert.ok(current,table+' preserved primary key ('+pk+')');
       for(const [key,value] of Object.entries(old)){
-        if(key==='id')assert.equal(String(current[key]),String(value));
+        if(key===pk)assert.equal(String(current[key]),String(value));
         else assert.deepEqual(current[key],value,table+'.'+key+' unchanged');
       }
       preservedRows++;

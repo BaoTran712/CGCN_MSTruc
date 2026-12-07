@@ -1,62 +1,45 @@
-import { User } from '../types';
-
-export const ADMIN_EMAILS = [
-  'tranthibaotran.2k@gmail.com',
-  'toanhkhai@gmail.com',
-  'toanhkhai12345@gmail.com',
-  'admin@ctump.edu.vn',
-  'heykagvip@gmail.com',
-];
-
-export const ADMIN_EMAIL = 'tranthibaotran.2k@gmail.com';
-
-export const isAdminEmail = (email?: string | null): boolean => {
-  if (!email) return false;
-  const clean = email.trim().toLowerCase();
-  return (
-    ADMIN_EMAILS.some((adm) => adm.toLowerCase() === clean) ||
-    clean.startsWith('admin@') ||
-    clean.includes('admin')
-  );
-};
-
 /**
- * Kiểm tra user có phải admin không — ưu tiên role, fallback email
- * Dùng hàm này thống nhất thay vì tự viết logic ở mỗi component.
+ * Kiểm tra quyền vai trò dựa hoàn toàn trên role được máy chủ xác thực.
+ * Hỗ trợ mô hình 6 vai trò nghiệp vụ văn thư (NĐ 30/2020/NĐ-CP & ISO/IEC 27001 A.5.3 Phân tách nhiệm vụ):
+ * - USER: Cán bộ / Giảng viên
+ * - DEPT_HEAD: Trưởng Khoa / Đơn vị
+ * - KHCN_REVIEWER: Chuyên viên thẩm định Phòng KH&CN
+ * - RECTOR: Ban Giám hiệu
+ * - CLERK: Văn thư - Lưu trữ cơ quan
+ * - SYSTEM_ADMIN: Quản trị kỹ thuật CNTT (không tự duyệt/cấp số hồ sơ nghiệp vụ)
+ * - ADMIN: Tài khoản điều phối tổng hợp (tương thích ngược)
  */
-export const isAdminUser = (user?: { role?: string; email?: string } | null): boolean => {
-  if (!user) return false;
-  const roleUpper = String(user.role || '').trim().toUpperCase();
-  if (roleUpper === 'ADMIN') return true;
-  if (roleUpper === 'USER' || roleUpper === 'LECTURER' || roleUpper === 'APPLICANT') return false;
-  if (user.email) {
-    return isAdminEmail(user.email);
-  }
-  return false;
+const normRole = (user?: { role?: string } | null): string =>
+  user ? String(user.role || '').trim().toUpperCase() : '';
+
+export const isAdminUser = (user?: { role?: string } | null): boolean => {
+  const r = normRole(user);
+  return r === 'ADMIN' || r === 'SYSTEM_ADMIN';
 };
 
-export const DEFAULT_DEV_USER: User = {
-  id: 'usr_admin_tran',
-  name: 'Bảo Trân (Admin)',
-  email: ADMIN_EMAIL,
-  role: 'ADMIN',
-  department: 'Phòng Khoa học Công nghệ',
-  departmentId: 'khcn',
-  title: 'Quản trị viên Hệ thống (Admin)',
-  jobTitle: 'Quản trị viên Hệ thống (Admin)',
-  token: 'dev-token-admin',
+export const isWorkflowStaffUser = (user?: { role?: string } | null): boolean => {
+  const r = normRole(user);
+  return ['ADMIN', 'KHCN_REVIEWER', 'RECTOR', 'CLERK'].includes(r);
 };
 
-export const DEFAULT_CANBO_USER: User = {
-  id: 'usr_user_thayco',
-  name: 'Thầy / Cô (Cán bộ - Giảng viên)',
-  email: 'thayco.giangvien@ctump.edu.vn',
-  role: 'USER',
-  department: 'Khoa Y - Trường Đại học Y Dược Cần Thơ',
-  departmentId: 'khoa_y',
-  title: 'Giảng viên / Nghiên cứu viên',
-  jobTitle: 'Cán bộ / Giảng viên (Thầy / Cô)',
-  token: 'dev-token-user',
+export const canReviewDossierUser = (user?: { role?: string } | null): boolean => {
+  const r = normRole(user);
+  return r === 'ADMIN' || r === 'KHCN_REVIEWER';
+};
+
+export const canClericalArchiveUser = (user?: { role?: string } | null): boolean => {
+  const r = normRole(user);
+  return ['ADMIN', 'CLERK', 'RECTOR'].includes(r);
+};
+
+export const ROLE_LABELS_VI: Record<string, string> = {
+  USER: 'Giảng viên / Cán bộ',
+  DEPT_HEAD: 'Trưởng Khoa / Đơn vị',
+  KHCN_REVIEWER: 'Chuyên viên Phòng KH&CN',
+  RECTOR: 'Ban Giám hiệu',
+  CLERK: 'Văn thư - Lưu trữ',
+  SYSTEM_ADMIN: 'Quản trị CNTT (SoD)',
+  ADMIN: 'Phòng KH&CN (Điều phối)',
 };
 
 export const AUTH_STORAGE_KEY = 'ctump_auth_user';

@@ -8,9 +8,10 @@ export const userRepository = {
 
     try {
       const rows = await query(`
-        SELECT u.id, u.email, u.name, u.role, u.title, u.department, u.phone, u.avatar,
+        SELECT u.id, u.email, u.name, u.role, u.title, u.department, u.department_head, u.official_email, u.phone, u.avatar,
                u.created_at, u.updated_at
         FROM users u
+        WHERE u.is_active = 1
         ORDER BY u.role DESC, u.name ASC
       `);
 
@@ -24,7 +25,11 @@ export const userRepository = {
 
     try {
       const rows = await query(`
-        SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1
+        SELECT u.*, (c.password_hash IS NOT NULL) AS has_password
+        FROM users u
+        LEFT JOIN auth_credentials c ON c.user_id = u.id
+        WHERE LOWER(u.email) = LOWER(?)
+        LIMIT 1
       `, [email]);
 
       if (!rows || rows.length === 0) return null;
@@ -37,7 +42,11 @@ export const userRepository = {
 
     try {
       const rows = await query(`
-        SELECT * FROM users WHERE id = ? LIMIT 1
+        SELECT u.*, (c.password_hash IS NOT NULL) AS has_password
+        FROM users u
+        LEFT JOIN auth_credentials c ON c.user_id = u.id
+        WHERE u.id = ?
+        LIMIT 1
       `, [id]);
 
       if (!rows || rows.length === 0) return null;
@@ -91,7 +100,25 @@ export const userRepository = {
         user.phone || '',
         user.avatar || user.avatarUrl || '',
       ]);
-      return this.findById(id);
+        return this.findById(id);
     } catch (error) { throw error; }
+  },
+
+  async updateProfile(userId, profile = {}) {
+    await execute(
+      `UPDATE users
+       SET name = ?, title = ?, department = ?, department_head = ?, phone = ?, official_email = ?
+       WHERE id = ?`,
+      [
+        String(profile.fullName || profile.name || '').trim(),
+        String(profile.position || profile.title || '').trim(),
+        String(profile.department || '').trim(),
+        String(profile.departmentHead || profile.department_head || '').trim() || null,
+        String(profile.phone || '').trim() || null,
+        String(profile.officialEmail || profile.official_email || '').trim().toLowerCase() || null,
+        userId,
+      ]
+    );
+    return this.findById(userId);
   },
 };

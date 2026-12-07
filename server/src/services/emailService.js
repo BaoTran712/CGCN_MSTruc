@@ -3,10 +3,20 @@ import { enqueueEmail } from './mailQueue.js';
 import { config } from '../utils/config.js';
 import { verifyWorkflowSmtp } from '../utils/mailer.js';
 import { getSmtpReadiness } from '../utils/smtpConfig.js';
+import { privacyService } from './privacyService.js';
 
 /**
  * Tạo template HTML chuẩn thương hiệu Đại học Y Dược Cần Thơ (CTUMP DocuGov)
  */
+export function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function buildHtmlEmail({
   recipientName,
   stepName,
@@ -16,14 +26,19 @@ function buildHtmlEmail({
   dossierCode,
 }) {
   const primaryColor = '#0284c7';
-  const displayUrl = actionUrl || config.appUrl;
+  const rawUrl = String(actionUrl || config.appUrl || '').trim();
+  const safeUrl = /^https?:\/\//i.test(rawUrl) ? escapeHtml(rawUrl) : '';
+  const safeSubject = escapeHtml(subject || 'Thông báo từ CTUMP DocuGov');
+  const safeRecipient = escapeHtml(recipientName || 'Thầy/Cô');
+  const safeStep = escapeHtml(stepName || 'Thông báo trạng thái');
+  const safeContent = escapeHtml(content);
 
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${subject || 'Thông báo từ CTUMP DocuGov'}</title>
+  <title>${safeSubject}</title>
   <style>
     body {
       margin: 0;
@@ -135,16 +150,16 @@ function buildHtmlEmail({
         <p>Hệ thống Quản lý Hồ sơ Chuyển giao Công nghệ (CTUMP DocuGov)</p>
       </div>
       <div class="body">
-        <p class="greeting">Kính gửi <strong>${recipientName || 'Thầy/Cô'}</strong>,</p>
-        <span class="step-badge">${stepName || 'Thông báo trạng thái'}</span>
+        <p class="greeting">Kính gửi <strong>${safeRecipient}</strong>,</p>
+        <span class="step-badge">${safeStep}</span>
         <div class="card">
-          <div class="card-content">${content}</div>
+          <div class="card-content">${safeContent}</div>
         </div>
         ${
-          displayUrl
+          safeUrl
             ? `
         <div class="cta-container">
-          <a href="${displayUrl}" class="cta-button" target="_blank">Truy cập Xem Chi Tiết Hồ Sơ</a>
+          <a href="${safeUrl}" class="cta-button" target="_blank" rel="noopener noreferrer">Truy cập Xem Chi Tiết Hồ Sơ</a>
         </div>
         `
             : ''
@@ -199,9 +214,13 @@ export const emailService = {
     attachments = [],
     actionUrl,
     dossierCode,
+    bypassConsent = false,
   }) {
     const targetEmail=(recipientEmail||'').trim();
     if(!targetEmail) return null;
+    if (!bypassConsent && await privacyService.hasWithdrawnEmailConsent(targetEmail)) {
+      return null;
+    }
     const html=typeof content==='string'&&(content.includes('<div')||content.includes('<html'))?content:buildHtmlEmail({recipientName,stepName,subject,content,actionUrl,dossierCode});
     return enqueueEmail({dossierId,recipientEmail:targetEmail,recipientName,subject,content:html,stepName,attachments});
   },

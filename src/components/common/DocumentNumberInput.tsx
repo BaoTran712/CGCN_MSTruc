@@ -98,6 +98,7 @@ interface DocumentNumberInputProps {
   currentDepartment?: string;
   hasError?: boolean;
   placeholderNumber?: string;
+  allowManualNumber?: boolean;
 }
 
 export const DocumentNumberInput: React.FC<DocumentNumberInputProps> = ({
@@ -106,7 +107,7 @@ export const DocumentNumberInput: React.FC<DocumentNumberInputProps> = ({
   docType = 'TTr',
   currentDepartment = '',
   hasError = false,
-  placeholderNumber = '15',
+  allowManualNumber = false,
 }) => {
   // Parse incoming value, e.g. "15/TTr-KHCN" or "/TTr-KHCN" or ".../TTr-KHCN"
   const parseValue = (val: string) => {
@@ -134,15 +135,15 @@ export const DocumentNumberInput: React.FC<DocumentNumberInputProps> = ({
   };
 
   const initial = useMemo(() => parseValue(value), []);
-  const defaultNum = initial.num || placeholderNumber || '15';
+  const defaultNum = initial.num || '';
   const defaultUnit = initial.unit || getAbbrFromDepartment(currentDepartment);
   const [docNum, setDocNum] = useState(defaultNum);
   const [docUnit, setDocUnit] = useState(defaultUnit);
 
-  // Khi khởi tạo nếu value đang rỗng, tự động điền giá trị hoàn chỉnh có sẵn số
+  // Khi khởi tạo nếu value đang rỗng, thiết lập ký hiệu đơn vị (để trống phần số chờ Văn thư cấp theo Điều 15 NĐ 30)
   useEffect(() => {
-    if (!value && defaultNum && defaultUnit) {
-      onChange(`${defaultNum}/${docType}-${defaultUnit}`);
+    if (!value && defaultUnit) {
+      onChange(defaultNum ? `${defaultNum}/${docType}-${defaultUnit}` : `/${docType}-${defaultUnit}`);
     }
   }, []);
 
@@ -152,8 +153,8 @@ export const DocumentNumberInput: React.FC<DocumentNumberInputProps> = ({
       const suggested = getAbbrFromDepartment(currentDepartment);
       if (suggested && suggested !== docUnit) {
         setDocUnit(suggested);
-        const cleanN = docNum.replace(/^\.+$/, '').trim() || defaultNum;
-        const newFull = `${cleanN}/${docType}-${suggested}`;
+        const cleanN = docNum.replace(/^\.+$/, '').trim();
+        const newFull = cleanN ? `${cleanN}/${docType}-${suggested}` : `/${docType}-${suggested}`;
         onChange(newFull);
       }
     }
@@ -195,7 +196,7 @@ export const DocumentNumberInput: React.FC<DocumentNumberInputProps> = ({
   };
 
   const fullDisplay = useMemo(() => {
-    const numPart = docNum ? docNum : '...';
+    const numPart = docNum ? (/^\d$/.test(docNum.trim()) ? docNum.trim().padStart(2, '0') : docNum.trim()) : '......';
     const unitPart = docUnit ? docUnit : '...';
     return `${numPart}/${docType}-${unitPart}`;
   }, [docNum, docType, docUnit]);
@@ -204,26 +205,36 @@ export const DocumentNumberInput: React.FC<DocumentNumberInputProps> = ({
     <div className="space-y-1.5">
       {/* 1. Connected 3-Part Input Group */}
       <div className={`flex items-stretch rounded-md shadow-2xs overflow-hidden border transition-all bg-white ${
-        hasError || !docNum.trim()
+        hasError
           ? 'border-rose-400 focus-within:border-rose-500 focus-within:ring-2 focus-within:ring-rose-400/20'
           : 'border-slate-300 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/20'
       }`}>
-        {/* Part 1: Số thứ tự (ví dụ: 15) - BẮT BUỘC */}
-        <div className="relative flex-1 min-w-[95px] max-w-[140px]">
+        {/* Part 1: Số thứ tự (Theo Điều 15 NĐ 30/2020/NĐ-CP: bước dự thảo để trống chờ Văn thư cấp số tự động) */}
+        <div className="relative flex-1 min-w-[115px] max-w-[165px]">
           <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none">
             <span className="text-[11px] font-bold text-slate-600">Số:</span>
-            <span className="text-[12px] font-bold text-rose-500 ml-0.5 leading-none" title="Bắt buộc nhập số">*</span>
           </div>
-          <input
-            type="text"
-            required
-            value={docNum}
-            onChange={(e) => handleNumChange(e.target.value)}
-            placeholder={placeholderNumber}
-            className={`w-full pl-9 pr-2 py-2 text-xs font-mono font-bold text-slate-900 bg-white focus:outline-none ${
-              hasError || !docNum.trim() ? 'bg-rose-50/30 text-rose-900' : ''
-            }`}
-          />
+          {allowManualNumber ? (
+            <input
+              type="text"
+              value={docNum}
+              onChange={(e) => handleNumChange(e.target.value)}
+              placeholder="Văn thư cấp"
+              className={`w-full pl-9 pr-2 py-2 text-xs font-mono font-bold text-slate-900 bg-white focus:outline-none placeholder:font-normal placeholder:text-slate-400 ${
+                hasError ? 'bg-rose-50/30 text-rose-900' : ''
+              }`}
+            />
+          ) : (
+            <input
+              type="text"
+              value={docNum || ''}
+              readOnly
+              tabIndex={-1}
+              placeholder="...... (Chờ cấp)"
+              title="Theo Điều 15 Nghị định 30/2020/NĐ-CP, số thứ tự văn bản do Văn thư cấp tự động khi ban hành."
+              className="w-full pl-9 pr-2 py-2 text-xs font-mono font-semibold text-slate-500 bg-slate-50 cursor-not-allowed focus:outline-none placeholder:text-slate-400"
+            />
+          )}
         </div>
 
         {/* Part 2: Dấu phân cách cố định /TTr- */}
@@ -254,18 +265,18 @@ export const DocumentNumberInput: React.FC<DocumentNumberInputProps> = ({
       <div className="flex items-center justify-between px-2.5 py-1.5 bg-blue-50/70 border border-blue-200/80 rounded text-[11px]">
         <div className="flex items-center gap-1.5 text-slate-600">
           <FileText className="w-3.5 h-3.5 text-blue-600" />
-          <span>Số {docType === 'TTr' ? 'tờ trình' : 'văn bản'} hoàn chỉnh:</span>
+          <span>Số {docType === 'TTr' ? 'tờ trình' : 'văn bản'} hiển thị:</span>
         </div>
         <span className="font-mono font-bold text-blue-900 bg-white px-2 py-0.5 rounded border border-blue-200 shadow-2xs">
           Số: {fullDisplay}
         </span>
       </div>
 
-      {!docNum.trim() && (
-        <div className="text-[11px] text-rose-600 font-medium flex items-center gap-1 pl-0.5">
-          <span>* Bắt buộc nhập phần số thứ tự văn bản (ví dụ: {placeholderNumber || '15'})</span>
-        </div>
-      )}
+      <div className="text-[11px] text-slate-500 pl-0.5">
+        {allowManualNumber
+          ? 'Nhập số văn bản hoặc sử dụng Sổ đăng ký văn bản đi để cấp số tự động.'
+          : 'Theo Điều 15 Nghị định 30/2020/NĐ-CP, người soạn thảo chỉ chọn ký hiệu đơn vị; số thứ tự sẽ do Văn thư cấp tự động từ Sổ văn bản đi khi ban hành.'}
+      </div>
     </div>
   );
 };

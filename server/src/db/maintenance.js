@@ -1,10 +1,72 @@
 import mysql from 'mysql2/promise';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 import { dbConfig } from '../config/database.js';
 import { config } from '../utils/config.js';
 import { projectRoot } from '../config/env.js';
+
+export const ENCRYPTED_BACKUP_FORMAT = 'ctump-encrypted-backup-v1';
+
+export function encryptBackupContent(plaintext, secret) {
+  if (typeof secret !== 'string' || secret.trim().length < 16) {
+    throw new Error('Khóa mã hóa bản sao lưu (BACKUP_ENCRYPTION_KEY) phải có tối thiểu 16 ký tự.');
+  }
+  const salt = randomBytes(16);
+  const iv = randomBytes(12);
+  const key = scryptSync(secret.trim(), salt, 32);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(String(plaintext), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return JSON.stringify(
+    {
+      format: ENCRYPTED_BACKUP_FORMAT,
+      cipher: 'aes-256-gcm',
+      createdAt: new Date().toISOString(),
+      salt: salt.toString('hex'),
+      iv: iv.toString('hex'),
+      tag: tag.toString('hex'),
+      ciphertext: encrypted.toString('base64'),
+    },
+    null,
+    2
+  );
+}
+
+export function decryptBackupContent(rawContent, secret) {
+  const parsed = typeof rawContent === 'string' ? JSON.parse(rawContent) : rawContent;
+  if (!parsed || parsed.format !== ENCRYPTED_BACKUP_FORMAT) {
+    return typeof rawContent === 'string' ? rawContent : JSON.stringify(rawContent);
+  }
+  if (typeof secret !== 'string' || !secret.trim()) {
+    throw new Error('Bản sao lưu đã được mã hóa AES-256-GCM. Vui lòng cung cấp BACKUP_ENCRYPTION_KEY để giải mã.');
+  }
+  const salt = Buffer.from(parsed.salt, 'hex');
+  const iv = Buffer.from(parsed.iv, 'hex');
+  const tag = Buffer.from(parsed.tag, 'hex');
+  const ciphertext = Buffer.from(parsed.ciphertext, 'base64');
+  const key = scryptSync(secret.trim(), salt, 32);
+  const decipher = createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  return decrypted.toString('utf8');
+}
+
+export function readSnapshotFile(filePath, secret = config.backupEncryptionKey) {
+  const resolved = path.resolve(filePath);
+  const raw = fs.readFileSync(resolved, 'utf8');
+  const shaPath = path.join(path.dirname(resolved), 'database.sha256');
+  if (fs.existsSync(shaPath)) {
+    const expected = fs.readFileSync(shaPath, 'utf8').trim();
+    const actual = createHash('sha256').update(raw).digest('hex');
+    if (actual !== expected) throw new Error('Checksum backup không khớp.');
+  }
+  const parsed = JSON.parse(raw);
+  if (parsed?.format === ENCRYPTED_BACKUP_FORMAT) {
+    return JSON.parse(decryptBackupContent(parsed, secret));
+  }
+  return parsed;
+}
 
 export const identifier = value => {
   if (!/^[A-Za-z0-9_]+$/.test(value)) throw new Error('Tên database/bảng không hợp lệ.');
@@ -19,7 +81,7 @@ export async function maintenanceConnection(database = dbConfig.database) {
   await connection.query("SET time_zone = '+00:00'");
   return connection;
 }
-export async function snapshotDatabase(connection, { copyUploads = true } = {}) {
+export async function snapshotDatabase(connection, { copyUploads = true, encryptionKey = config.backupEncryptionKey } = {}) {
   await connection.query("SET time_zone = '+00:00'");
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const [database] = await connection.query('SELECT DATABASE() AS name');
@@ -37,12 +99,14 @@ export async function snapshotDatabase(connection, { copyUploads = true } = {}) 
     }
     await connection.commit();
   } catch (error) { await connection.rollback(); throw error; }
-  const content = JSON.stringify(snapshot, null, 2);
-  const file = path.join(directory, 'database.json');
-  fs.writeFileSync(file, content, { mode: 0o600 });
-  fs.writeFileSync(path.join(directory, 'database.sha256'), createHash('sha256').update(content).digest('hex'));
+  const plainJson = JSON.stringify(snapshot, null, 2);
+  const useEncryption = typeof encryptionKey === 'string' && encryptionKey.trim().length >= 16;
+  const persistedContent = useEncryption ? encryptBackupContent(plainJson, encryptionKey) : plainJson;
+  const file = path.join(directory, useEncryption ? 'database.enc.json' : 'database.json');
+  fs.writeFileSync(file, persistedContent, { mode: 0o600 });
+  fs.writeFileSync(path.join(directory, 'database.sha256'), createHash('sha256').update(persistedContent).digest('hex'));
   if (copyUploads && fs.existsSync(config.uploadDir)) fs.cpSync(config.uploadDir, path.join(directory, 'uploads'), { recursive: true, errorOnExist: true });
-  return { file, directory, snapshot };
+  return { file, encrypted: useEncryption, directory, snapshot };
 }
 export async function restoreIntoEmptyDatabase(connection, snapshot) {
   const [existing] = await connection.query('SHOW TABLES');

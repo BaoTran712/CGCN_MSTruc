@@ -13,7 +13,8 @@ ENV VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
 RUN npm run build
 
 FROM node:24-bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-liberation libreoffice-writer && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends fontconfig fonts-liberation fonts-liberation2 libreoffice-writer && fc-cache -f && rm -rf /var/lib/apt/lists/*
+# Mount licensed Times New Roman (.ttf) to /usr/share/fonts/truetype/msttcorefonts or set FONT_DIR in production for strict Decree 30 typography.
 WORKDIR /app/server
 COPY server/package*.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force

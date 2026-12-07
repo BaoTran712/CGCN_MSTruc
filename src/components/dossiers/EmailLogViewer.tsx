@@ -18,6 +18,25 @@ interface EmailLogViewerProps {
   logs: EmailLogItem[];
 }
 
+export function stripEmailHtmlToText(raw?: string | null): string {
+  if (!raw) return '';
+  return String(raw)
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<(?:br|\/p|\/div|\/tr|\/li|\/h[1-6])\b[^>]*>/gi, '\n')
+    .replace(/<td\b[^>]*>/gi, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export const EmailLogViewer: React.FC<EmailLogViewerProps> = ({ logs = [] }) => {
   if (logs.length === 0) {
     return (
@@ -76,7 +95,7 @@ export const EmailLogViewer: React.FC<EmailLogViewerProps> = ({ logs = [] }) => 
             </div>
 
             <div className="p-2.5 bg-slate-50 rounded border border-slate-200/80 text-[11.5px] text-slate-700 whitespace-pre-wrap font-sans leading-relaxed">
-              {log.content}
+              {stripEmailHtmlToText(log.content)}
             </div>
             {(log.delivery_issue || log.last_error) && <p className="text-xs text-amber-800">{log.delivery_issue || log.last_error}</p>}
           </div>

@@ -10,7 +10,9 @@ export function generateInitSql(database='ctump_docugov') {
     if(!pattern.test(schema))throw new Error('Schema đã thay đổi; cần cập nhật bộ tạo SQL trước khi xuất.');
     schema=schema.replace(pattern,()=>value);
   };
-  replace(/^    'COMPLETED'$/m,"    'COMPLETED',\n    'DRAFT',\n    'CANCELLED'");
+  if (!/'DRAFT'/.test(schema)) {
+    replace(/^    'COMPLETED'$/m,"    'COMPLETED',\n    'DRAFT',\n    'CANCELLED'");
+  }
   replace(/^  `change_summary` TEXT NULL,$/m,'  `change_summary` TEXT NULL,\n  `snapshot` JSON NULL,');
   replace(/^  `step_name` VARCHAR\(100\) NOT NULL,$/m,'  `step_name` VARCHAR(100) NOT NULL,\n  `attachments` JSON NULL,\n  `attempts` INT NOT NULL DEFAULT 0,\n  `last_error` TEXT NULL,\n  `next_attempt_at` TIMESTAMP NULL,');
   replace(/^  `sent_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,$/m,'  `sent_at` TIMESTAMP NULL DEFAULT NULL,');

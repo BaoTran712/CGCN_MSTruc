@@ -1,17 +1,81 @@
 import { officialTemplate, pairedTemplate, templateKey } from '../utils/templateIdentity.js';
 import { assertWorkflowTransition } from './workflowPolicy.js';
-import { randomUUID } from 'node:crypto';
-import { transaction, withDossierLock } from '../utils/db.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { transaction, withDossierLock, execute } from '../utils/db.js';
 import path from 'path';
 import fs from 'fs';
 import { dossierRepository } from '../repositories/dossierRepository.js';
 import { auditRepository } from '../repositories/auditRepository.js';
 import { documentGeneratorService } from './documentGeneratorService.js';
 import { generateLockedPdf } from '../utils/pdfService.js';
-import { emailService } from './emailService.js';
+import { emailService, escapeHtml } from './emailService.js';
 import { config } from '../utils/config.js';
 import { sanitizeFormPayload, sanitizeStringValue } from '../utils/sanitizer.js';
 import { resolveUploadAbsolutePath } from '../utils/cleanupGarbageData.js';
+import { formatDocumentNumber } from './documentService.js';
+import { inspectPdfSignature } from './registryService.js';
+import { convertOffice } from './officeConverter.js';
+
+async function convertUploadedDocxToPdf(docxUrl) {
+  const docxAbs = resolveUploadAbsolutePath(docxUrl);
+  if (!docxAbs || !fs.existsSync(docxAbs)) return null;
+  const stem = path.basename(docxAbs, path.extname(docxAbs));
+  const pdfFileName = `${stem}.pdf`;
+  const pdfAbs = path.join(config.uploadDir, 'pdf', pdfFileName);
+  const pdfUrl = `/uploads/pdf/${pdfFileName}`;
+  try {
+    if (fs.existsSync(pdfAbs) && fs.statSync(pdfAbs).size > 0) {
+      return { pdfUrl, pdfAbs };
+    }
+    fs.mkdirSync(path.dirname(pdfAbs), { recursive: true });
+    await convertOffice(docxAbs, pdfAbs, 'pdf');
+    if (fs.existsSync(pdfAbs) && fs.statSync(pdfAbs).size > 0) {
+      return { pdfUrl, pdfAbs };
+    }
+  } catch (err) {
+    console.warn('[dossierService] Không thể chuyển tệp Word chỉnh sửa sang PDF:', err?.message || err);
+  }
+  return null;
+}
+
+function resolveActiveRevisionSlot(dossier, slot) {
+  const formData = dossier?.form_data || dossier?.formData || {};
+  const activeMap = formData._activeRevisionFiles;
+  if (!activeMap || typeof activeMap !== 'object') return null;
+  const entry = activeMap[slot];
+  if (!entry || typeof entry !== 'object') return null;
+  const pdfAbs = entry.pdfUrl ? resolveUploadAbsolutePath(entry.pdfUrl) : null;
+  const docxAbs = entry.docxUrl ? resolveUploadAbsolutePath(entry.docxUrl) : null;
+  const hasPdf = Boolean(pdfAbs && fs.existsSync(pdfAbs) && fs.statSync(pdfAbs).size > 0);
+  const hasDocx = Boolean(docxAbs && fs.existsSync(docxAbs) && fs.statSync(docxAbs).size > 0);
+  if (!hasPdf && !hasDocx) return null;
+  return {
+    ...entry,
+    pdfAbs: hasPdf ? pdfAbs : null,
+    pdfUrl: hasPdf ? entry.pdfUrl : null,
+    docxAbs: hasDocx ? docxAbs : null,
+    docxUrl: hasDocx ? entry.docxUrl : null,
+  };
+}
+
+function clearActiveRevisionSlots(existingFormData = {}, targetFormData = {}, slotsToClear = ['1a', '2a']) {
+  const prevActive = existingFormData?._activeRevisionFiles;
+  if (prevActive && typeof prevActive === 'object') {
+    const nextActive = { ...prevActive };
+    for (const s of slotsToClear) delete nextActive[s];
+    if (Object.keys(nextActive).length > 0) {
+      targetFormData._activeRevisionFiles = nextActive;
+    } else {
+      delete targetFormData._activeRevisionFiles;
+    }
+  } else {
+    delete targetFormData._activeRevisionFiles;
+  }
+  if (Array.isArray(existingFormData?._uploadedRevisionFiles) && existingFormData._uploadedRevisionFiles.length > 0) {
+    targetFormData._uploadedRevisionFiles = existingFormData._uploadedRevisionFiles;
+  }
+  return targetFormData;
+}
 
 function computeChangedFields(oldForm = {}, newForm = {}) {
   const keys = new Set([...Object.keys(oldForm || {}), ...Object.keys(newForm || {})]);
@@ -31,6 +95,10 @@ export const dossierService = {
   // Lấy danh sách toàn bộ hồ sơ
   async getAll() {
     return dossierRepository.findAll();
+  },
+
+  async getAccessible(options) {
+    return dossierRepository.findAccessible(options);
   },
 
   async getAllDossiers() {
@@ -87,7 +155,8 @@ export const dossierService = {
       ? 'Kế hoạch tổ chức chuyển giao công nghệ trong trường'
       : (templateTitle || 'Tờ trình về việc chuyển giao tri thức từ kết quả đề tài nghiên cứu'));
 
-    const dossierStatus = 'SUBMITTED';
+    const isDraftRequested = String(payload.status || '').trim().toUpperCase() === 'DRAFT';
+    const dossierStatus = isDraftRequested ? 'DRAFT' : 'SUBMITTED';
     const currentVersion = 1;
     const code = await dossierRepository.getNextCode();
     const id = 'dos-' + randomUUID();
@@ -120,10 +189,12 @@ export const dossierService = {
     const initialTimeline = [
       {
         step: 1,
-        status: 'SUBMITTED',
-        title: 'Đã gửi đơn (Phiên bản v1)',
+        status: dossierStatus,
+        title: isDraftRequested ? 'Đã lưu bản nháp (Phiên bản v1)' : 'Đã gửi đơn (Phiên bản v1)',
         timestamp: new Date().toISOString(),
-        note: `Thầy/Cô điền Web Form và khởi tạo bộ file Word/PDF chuẩn v1 (${effectiveTemplateCode})`,
+        note: isDraftRequested
+          ? `Thầy/Cô đã lưu bản nháp hồ sơ (${effectiveTemplateCode})`
+          : `Thầy/Cô điền Web Form và khởi tạo bộ file Word/PDF chuẩn v1 (${effectiveTemplateCode})`,
       },
     ];
 
@@ -163,7 +234,7 @@ export const dossierService = {
       bgh_signed: false,
       timeline_logs: initialTimeline,
       drive_folder_url: config.driveFolderUrl,
-      submitted_at: new Date(),
+      submitted_at: isDraftRequested ? null : new Date(),
       created_at: new Date(),
       createdBy: {
         id: user?.id || 'usr-canbo',
@@ -174,17 +245,20 @@ export const dossierService = {
     };
 
     const saved = await (async () => {
-      const existingAll = await dossierRepository.findAll();
+      if (isDraftRequested) {
+        return dossierRepository.create(newDossier);
+      }
+      const existingUserDossiers = await dossierRepository.findAccessible({
+        user: { id: newDossier.user_id, email: applicantEmail },
+        isInstitutionalStaff: false,
+        status: 'SUBMITTED',
+      });
       const nowMs = Date.now();
       const targetTopic = String(newDossier.ten_de_tai || '').trim().toLowerCase();
       const targetTitle = String(newDossier.title || '').trim().toLowerCase();
-      const recentDup = existingAll.find((d) => {
+      const recentDup = (Array.isArray(existingUserDossiers) ? existingUserDossiers : []).find((d) => {
         const previousKey = templateKey(d);
         if ((selectedVariant || (previousKey && !previousKey.endsWith('a'))) && previousKey !== templateKey(effectiveTemplateId)) return false;
-        const sameUser =
-          (d.applicant_email && d.applicant_email.toLowerCase() === applicantEmail.toLowerCase()) ||
-          (d.user_id && d.user_id === newDossier.user_id);
-        if (!sameUser || d.status !== 'SUBMITTED') return false;
         const createdMs = new Date(d.created_at || d.createdAt || 0).getTime();
         if (!createdMs || Math.abs(nowMs - createdMs) > 45000) return false;
         const dTopic = String(d.ten_de_tai || '').trim().toLowerCase();
@@ -221,7 +295,7 @@ export const dossierService = {
       generatedPdfPath: docGen.generatedPdfUrl,
       editedById: user?.id || 'usr-canbo',
       editedByName: applicantName,
-      changeSummary: 'Khởi tạo hồ sơ lần đầu (Phiên bản v1)',
+      changeSummary: isDraftRequested ? 'Lưu bản nháp lần đầu (Phiên bản v1)' : 'Khởi tạo hồ sơ lần đầu (Phiên bản v1)',
     });
 
     // Ghi Audit Trail
@@ -230,29 +304,35 @@ export const dossierService = {
       actorId: user?.id || 'usr-canbo',
       actorName: applicantName,
       actorRole: user?.role || 'USER',
-      action: 'SUBMIT',
+      action: isDraftRequested ? 'SAVE_DRAFT' : 'SUBMIT',
       fromStatus: null,
-      toStatus: 'SUBMITTED',
-      notes: `Thầy/Cô ${applicantName} nộp hồ sơ ${code} (v1) qua Web Form. Tự động sinh file Word & PDF v1.`,
+      toStatus: dossierStatus,
+      notes: isDraftRequested
+        ? `Thầy/Cô ${applicantName} lưu bản nháp hồ sơ ${code} (DRAFT).`
+        : `Thầy/Cô ${applicantName} nộp hồ sơ ${code} (v1) qua Web Form. Tự động sinh file Word & PDF v1.`,
     });
 
-    // Gửi Email SMTP báo cho Cô Admin và xác nhận cho Giảng viên
+    if (isDraftRequested) {
+      return saved;
+    }
+
+    // Gửi Email SMTP báo cho Phòng KH&CN và xác nhận cho Giảng viên
     await emailService.sendEmail({
       dossierId: id,
       recipientEmail: config.smtp.adminNotificationEmail,
-      recipientName: 'Cô Admin (Phòng KH&CN)',
+      recipientName: 'Phòng KH&CN',
       subject: `[CTUMP DocuGov] Hồ sơ mới vừa nộp (v1): ${code} - ${title}`,
       content: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-          <h3 style="color: #1e3a8a;">Kính gửi Cô Admin (Phòng KH&CN),</h3>
-          <p>Hệ thống vừa tiếp nhận hồ sơ chuyển giao công nghệ mới do Thầy/Cô <b>${applicantName}</b> (${departmentName}) nộp qua Web Form.</p>
+          <h3 style="color: #1e3a8a;">Kính gửi Phòng KH&amp;CN,</h3>
+          <p>Hệ thống vừa tiếp nhận hồ sơ chuyển giao công nghệ mới do Thầy/Cô <b>${escapeHtml(applicantName)}</b> (${escapeHtml(departmentName)}) nộp qua Web Form.</p>
           <table style="border-collapse: collapse; width: 100%; margin: 16px 0;">
-            <tr><td style="padding: 8px; border: 1px solid #ddd; background: #f8fafc; width: 32%;"><b>Mã hồ sơ:</b></td><td style="padding: 8px; border: 1px solid #ddd;"><b>${code}</b> (Phiên bản v1)</td></tr>
-            <tr><td style="padding: 8px; border: 1px solid #ddd; background: #f8fafc;"><b>Tên đề tài / nội dung:</b></td><td style="padding: 8px; border: 1px solid #ddd;">${title}</td></tr>
-            <tr><td style="padding: 8px; border: 1px solid #ddd; background: #f8fafc;"><b>Người nộp:</b></td><td style="padding: 8px; border: 1px solid #ddd;">${applicantName} (${applicantEmail})</td></tr>
+            <tr><td style="padding: 8px; border: 1px solid #ddd; background: #f8fafc; width: 32%;"><b>Mã hồ sơ:</b></td><td style="padding: 8px; border: 1px solid #ddd;"><b>${escapeHtml(code)}</b> (Phiên bản v1)</td></tr>
+            <tr><td style="padding: 8px; border: 1px solid #ddd; background: #f8fafc;"><b>Tên đề tài / nội dung:</b></td><td style="padding: 8px; border: 1px solid #ddd;">${escapeHtml(title)}</td></tr>
+            <tr><td style="padding: 8px; border: 1px solid #ddd; background: #f8fafc;"><b>Người nộp:</b></td><td style="padding: 8px; border: 1px solid #ddd;">${escapeHtml(applicantName)} (${escapeHtml(applicantEmail)})</td></tr>
             <tr><td style="padding: 8px; border: 1px solid #ddd; background: #f8fafc;"><b>Trạng thái:</b></td><td style="padding: 8px; border: 1px solid #ddd; color: #2563eb; font-weight: bold;">SUBMITTED (Đã gửi / Chờ duyệt)</td></tr>
           </table>
-          <p>Kính mời Cô Admin truy cập hệ thống để kiểm tra nội dung, nhấn <b>Duyệt (Hồ sơ hợp lệ)</b> hoặc <b>Yêu cầu trả về (Sửa lỗi)</b>.</p>
+          <p>Kính mời Chuyên viên Phòng KH&amp;CN truy cập hệ thống để kiểm tra nội dung, nhấn <b>Duyệt (Hồ sơ hợp lệ)</b> hoặc <b>Yêu cầu trả về (Sửa lỗi)</b>.</p>
         </div>
       `,
       stepName: 'Bước 1 - Gửi đơn mới (v1)',
@@ -265,15 +345,51 @@ export const dossierService = {
       subject: `[CTUMP DocuGov] Tiếp nhận thành công hồ sơ ${code} (v1)`,
       content: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-          <h3 style="color: #1e3a8a;">Kính gửi Thầy/Cô ${applicantName},</h3>
-          <p>Hồ sơ chuyển giao công nghệ mã <b>${code}</b> (Phiên bản v1) của Thầy/Cô đã được nộp thành công và đang ở trạng thái <b>Đã gửi / Chờ duyệt</b>.</p>
-          <p>Khi hồ sơ được Cô Admin duyệt hợp lệ, hệ thống sẽ gửi email đính kèm trực tiếp bản PDF chuẩn để Thầy/Cô tải về đi trình ký phòng ban.</p>
+          <h3 style="color: #1e3a8a;">Kính gửi Thầy/Cô ${escapeHtml(applicantName)},</h3>
+          <p>Hồ sơ chuyển giao công nghệ mã <b>${escapeHtml(code)}</b> (Phiên bản v1) của Thầy/Cô đã được nộp thành công và đang ở trạng thái <b>Đã gửi / Chờ duyệt</b>.</p>
+          <p>Khi hồ sơ được Phòng KH&amp;CN duyệt hợp lệ, hệ thống sẽ gửi email đính kèm trực tiếp bản PDF chuẩn để Thầy/Cô tải về đi trình ký phòng ban.</p>
         </div>
       `,
       stepName: 'Bước 1 - Xác nhận tiếp nhận',
     });
 
     return saved;
+  },
+
+  // Cập nhật bản nháp hồ sơ (không nộp chính thức, không gửi email thông báo)
+  async saveDraftUpdate(id, payload = {}, user) {
+    const dossier = await dossierRepository.findById(id);
+    if (!dossier) throw new Error('Không tìm thấy hồ sơ');
+    if (dossier.status !== 'DRAFT' && dossier.status !== 'RETURNED_FOR_REVISION') {
+      const err = new Error('Chỉ có thể lưu nháp khi hồ sơ đang ở trạng thái Nháp hoặc Cần chỉnh sửa.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const rawForm = payload.formData || payload.form_data || {};
+    const raw1a = payload.formData1a || payload.form_data_1a || null;
+    const raw2a = payload.formData2a || payload.form_data_2a || null;
+    const next1a = raw1a ? sanitizeFormPayload(raw1a) : dossier.form_data_1a || null;
+    const next2a = raw2a ? sanitizeFormPayload(raw2a) : dossier.form_data_2a || null;
+    const mergedForm = sanitizeFormPayload({
+      ...(dossier.form_data || dossier.formData || {}),
+      ...(next2a || {}),
+      ...(next1a || {}),
+      ...rawForm,
+    });
+
+    const nextTopic = sanitizeStringValue(payload.ten_de_tai || mergedForm.ten_de_tai || dossier.ten_de_tai || '') || dossier.ten_de_tai;
+    const nextHead = sanitizeStringValue(payload.truong_don_vi || mergedForm.truong_don_vi || dossier.truong_don_vi || '') || dossier.truong_don_vi;
+    const nextDept = sanitizeStringValue(mergedForm.department || dossier.department_name || '') || dossier.department_name;
+
+    return dossierRepository.update(id, {
+      ten_de_tai: nextTopic,
+      truong_don_vi: nextHead,
+      department_name: nextDept,
+      form_data: mergedForm,
+      form_data_1a: next1a,
+      form_data_2a: next2a,
+    });
   },
 
   // =========================================================================
@@ -363,12 +479,12 @@ export const dossierService = {
     await auditRepository.create({
       dossierId: dossier.id,
       actorId: adminUser?.id || 'usr-admin',
-      actorName: adminUser?.name || 'Cô Admin (Phòng KH&CN)',
-      actorRole: 'ADMIN',
+      actorName: adminUser?.name || 'Phòng KH&CN',
+      actorRole: adminUser?.role || 'KHCN_REVIEWER',
       action: 'RETURN_FOR_REVISION',
       fromStatus: prevStatus,
       toStatus: 'RETURNED_FOR_REVISION',
-      notes: `Admin yêu cầu trả về chỉnh sửa ${targetLabel} (v${currentVer}): "${cleanNote}"`,
+      notes: `Phòng KH&CN yêu cầu trả về chỉnh sửa ${targetLabel} (v${currentVer}): "${cleanNote}"`,
     });
 
     await emailService.sendEmail({
@@ -378,13 +494,13 @@ export const dossierService = {
       subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code}: Yêu cầu chỉnh sửa ${targetLabel}`,
       content: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-          <h3 style="color: #b91c1c;">Kính gửi Thầy/Cô ${applicantName},</h3>
-          <p>Hồ sơ mã <b>${dossier.code}</b> (Phiên bản v${currentVer}) có yêu cầu chỉnh sửa đối với <b>${targetLabel}</b>.</p>
+          <h3 style="color: #b91c1c;">Kính gửi Thầy/Cô ${escapeHtml(applicantName)},</h3>
+          <p>Hồ sơ mã <b>${escapeHtml(dossier.code)}</b> (Phiên bản v${currentVer}) có yêu cầu chỉnh sửa đối với <b>${escapeHtml(targetLabel)}</b>.</p>
           <div style="background: #fef2f2; border-left: 4px solid #ef4444; padding: 14px; margin: 16px 0; color: #991b1b;">
-            <b>Gợi ý chỉnh sửa từ Cô Admin (${targetLabel}):</b><br/>
-            <div style="margin-top: 6px; white-space: pre-line;">${cleanNote}</div>
+            <b>Gợi ý chỉnh sửa từ Phòng KH&amp;CN (${escapeHtml(targetLabel)}):</b><br/>
+            <div style="margin-top: 6px; white-space: pre-line;">${escapeHtml(cleanNote)}</div>
           </div>
-          <p>Thầy/Cô vui lòng truy cập hệ thống để cập nhật và nộp lại <b>${targetLabel}</b>.</p>
+          <p>Thầy/Cô vui lòng truy cập hệ thống để cập nhật và nộp lại <b>${escapeHtml(targetLabel)}</b>.</p>
         </div>
       `,
       stepName: `Bước 2A [Luồng False] - Trả về ${targetLabel}`,
@@ -418,11 +534,15 @@ export const dossierService = {
       dossier.status_2a === 'APPROVED' ? 'APPROVED' : 'PENDING';
 
     // Trong form_data tổng hợp, giữ nguyên dữ liệu 2a, chỉ cập nhật các trường thuộc 1a
-    const mergedFormData = sanitizeFormPayload({
-      ...(dossier.form_data || dossier.formData || {}),
-      ...(preservedFormData2a || {}),
-      ...sanitized1a,
-    });
+    const mergedFormData = clearActiveRevisionSlots(
+      dossier.form_data || dossier.formData || {},
+      sanitizeFormPayload({
+        ...(dossier.form_data || dossier.formData || {}),
+        ...(preservedFormData2a || {}),
+        ...sanitized1a,
+      }),
+      ['1a']
+    );
 
     const oldDraftFiles = [
       dossier.generated_docx_path,
@@ -513,13 +633,13 @@ export const dossierService = {
     await emailService.sendEmail({
       dossierId: dossier.id,
       recipientEmail: config.smtp.adminNotificationEmail,
-      recipientName: 'Cô Admin (Phòng KH&CN)',
+      recipientName: 'Phòng KH&CN',
       subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code}: Đã nộp lại Biểu mẫu ${proposalKey} (Phiên bản v${nextVersion})`,
       content: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-          <h3 style="color: #1e3a8a;">Kính gửi Cô Admin (Phòng KH&CN),</h3>
-          <p>Thầy/Cô <b>${actorName}</b> vừa hoàn tất chỉnh sửa và <b>Nộp lại Biểu mẫu ${proposalKey} (Tờ trình)</b> cho hồ sơ mã <b>${dossier.code}</b> (<b>Phiên bản v${nextVersion}</b>).</p>
-          <p>Biểu mẫu ${planKey} được giữ nguyên phiên bản đã nộp trước đó. Kính mời Cô Admin vào kiểm tra và xét duyệt.</p>
+          <h3 style="color: #1e3a8a;">Kính gửi Phòng KH&amp;CN,</h3>
+          <p>Thầy/Cô <b>${escapeHtml(actorName)}</b> vừa hoàn tất chỉnh sửa và <b>Nộp lại Biểu mẫu ${escapeHtml(proposalKey)} (Tờ trình)</b> cho hồ sơ mã <b>${escapeHtml(dossier.code)}</b> (<b>Phiên bản v${nextVersion}</b>).</p>
+          <p>Biểu mẫu ${escapeHtml(planKey)} được giữ nguyên phiên bản đã nộp trước đó. Kính mời Chuyên viên vào kiểm tra và xét duyệt.</p>
         </div>
       `,
       stepName: `Bước 2B - Nộp lại Biểu mẫu ${proposalKey} (v${nextVersion})`,
@@ -535,7 +655,8 @@ export const dossierService = {
     const dossier = await dossierRepository.findById(id);
     if (!dossier) throw new Error('Không tìm thấy hồ sơ');
     const proposalKey = pairedTemplate(dossier, '1').key;
-    const planKey = pairedTemplate(dossier, '2').key;
+    const planTemplate = pairedTemplate(dossier, '2');
+    const planKey = planTemplate.key;
 
     const prevStatus = dossier.status;
     const prevVersion = Number(dossier.current_version || 1);
@@ -550,10 +671,24 @@ export const dossierService = {
     const preservedStatus1a =
       dossier.status_1a === 'APPROVED' ? 'APPROVED' : 'PENDING';
 
-    const mergedFormData = sanitizeFormPayload({
-      ...(dossier.form_data || dossier.formData || {}),
-      ...(preservedFormData1a || {}),
-      ...sanitized2a,
+    const mergedFormData = clearActiveRevisionSlots(
+      dossier.form_data || dossier.formData || {},
+      sanitizeFormPayload({
+        ...(dossier.form_data || dossier.formData || {}),
+        ...(preservedFormData1a || {}),
+        ...sanitized2a,
+      }),
+      ['2a']
+    );
+
+    const docGen2a = await documentGeneratorService.generateVersionedDocuments({
+      code: `${dossier.code}-${planKey}`,
+      formData: planKey.endsWith('a') ? sanitized2a : mergedFormData,
+      templateId: planTemplate.id,
+      templateCode: planTemplate.code,
+      templateTitle: planTemplate.title,
+      version: nextVersion,
+      previousFiles: [],
     });
 
     const currentTimeline = Array.isArray(dossier.timeline_logs) ? [...dossier.timeline_logs] : [];
@@ -562,7 +697,7 @@ export const dossierService = {
       status: 'SUBMITTED',
       title: `Đã nộp lại Biểu mẫu ${planKey} (Phiên bản v${nextVersion})`,
       timestamp: new Date().toISOString(),
-      note: `Thầy/Cô đã cập nhật và nộp lại Biểu mẫu ${planKey} (v${nextVersion}). Biểu mẫu ${proposalKey} giữ nguyên phiên bản đã nộp.`,
+      note: `Thầy/Cô đã cập nhật và nộp lại Biểu mẫu ${planKey} (v${nextVersion}). Đã tái sinh file Word/PDF mới; Biểu mẫu ${proposalKey} giữ nguyên phiên bản đã nộp.`,
     });
 
     const updated = await dossierRepository.update(id, {
@@ -575,6 +710,9 @@ export const dossierService = {
       rejection_reason_2a: null,
       status: 'SUBMITTED',
       current_version: nextVersion,
+      ke_hoach_docx_url: docGen2a.generatedDocxUrl,
+      generated_docx_path: docGen2a.generatedDocxUrl,
+      generated_pdf_path: docGen2a.generatedPdfUrl,
       submitted_at: new Date(),
       timeline_logs: currentTimeline,
     });
@@ -588,8 +726,8 @@ export const dossierService = {
       dossierId: dossier.id,
       versionNumber: nextVersion,
       formData: mergedFormData,
-      generatedDocxPath: dossier.generated_docx_path || '',
-      generatedPdfPath: dossier.generated_pdf_path || '',
+      generatedDocxPath: docGen2a.generatedDocxUrl,
+      generatedPdfPath: docGen2a.generatedPdfUrl,
       editedById: user?.id || dossier.user_id,
       editedByName: actorName,
       changeSummary: `Chỉnh sửa và nộp lại độc lập Biểu mẫu ${planKey} (Phiên bản v${nextVersion})${diffLabel2a}`,
@@ -603,7 +741,22 @@ export const dossierService = {
       action: 'RESUBMIT',
       fromStatus: prevStatus,
       toStatus: 'SUBMITTED',
-      notes: `Thầy/Cô nộp lại độc lập Biểu mẫu ${planKey} (v${nextVersion})${diffLabel2a}. Biểu mẫu ${proposalKey} giữ nguyên phiên bản đã nộp.`,
+      notes: `Thầy/Cô nộp lại độc lập Biểu mẫu ${planKey} (v${nextVersion})${diffLabel2a}. Đã tái sinh Word/PDF mới; Biểu mẫu ${proposalKey} giữ nguyên.`,
+    });
+
+    await emailService.sendEmail({
+      dossierId: dossier.id,
+      recipientEmail: config.smtp.adminNotificationEmail,
+      recipientName: 'Phòng KH&CN',
+      subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code}: Đã nộp lại Biểu mẫu ${planKey} (Phiên bản v${nextVersion})`,
+      content: `
+        <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+          <h3 style="color: #1e3a8a;">Kính gửi Phòng KH&amp;CN,</h3>
+          <p>Thầy/Cô <b>${escapeHtml(actorName)}</b> vừa hoàn tất chỉnh sửa và <b>Nộp lại Biểu mẫu ${escapeHtml(planKey)} (Kế hoạch)</b> cho hồ sơ mã <b>${escapeHtml(dossier.code)}</b> (<b>Phiên bản v${nextVersion}</b>).</p>
+          <p>Hệ thống đã kết xuất lại tệp Word và PDF mới cho Biểu mẫu ${escapeHtml(planKey)}. Kính mời Chuyên viên vào kiểm tra và xét duyệt.</p>
+        </div>
+      `,
+      stepName: `Bước 2B - Nộp lại Biểu mẫu ${planKey} (v${nextVersion})`,
     });
 
     return updated;
@@ -716,10 +869,16 @@ export const dossierService = {
       note: `Thầy/Cô đã chỉnh sửa theo góp ý và nộp lại bản v${nextVersion}. Đã tự động cập nhật file Word & PDF mới.`,
     });
 
+    const nextFormDataForSave = clearActiveRevisionSlots(
+      dossier.form_data || dossier.formData || {},
+      { ...docGen.sanitizedFormData },
+      ['1a', '2a']
+    );
+
     const updated = await dossierRepository.update(id, {
       title: newTitle,
       department_name: mergedFormData.department || dossier.department_name,
-      form_data: docGen.sanitizedFormData,
+      form_data: nextFormDataForSave,
       form_data_1a: nextFormData1a,
       form_data_2a: nextFormData2a,
       status_1a: nextStatus1a,
@@ -766,19 +925,297 @@ export const dossierService = {
     await emailService.sendEmail({
       dossierId: dossier.id,
       recipientEmail: config.smtp.adminNotificationEmail,
-      recipientName: 'Cô Admin (Phòng KH&CN)',
+      recipientName: 'Phòng KH&CN',
       subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code} đã sửa và nộp lại (Phiên bản v${nextVersion})`,
       content: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-          <h3 style="color: #1e3a8a;">Kính gửi Cô Admin (Phòng KH&CN),</h3>
-          <p>Thầy/Cô <b>${actorName}</b> vừa hoàn tất chỉnh sửa và <b>Nộp lại</b> hồ sơ mã <b>${dossier.code}</b> (<b>Phiên bản v${nextVersion}</b>).</p>
-          <p>Hệ thống đã tự động xóa bản nháp cũ và kết xuất lại bộ file Word (.docx) và PDF (.pdf) phiên bản <b>v${nextVersion}</b> khớp 100% với dữ liệu mới. Kính mời Cô Admin vào kiểm tra và xét duyệt lại.</p>
+          <h3 style="color: #1e3a8a;">Kính gửi Phòng KH&amp;CN,</h3>
+          <p>Thầy/Cô <b>${escapeHtml(actorName)}</b> vừa hoàn tất chỉnh sửa và <b>Nộp lại</b> hồ sơ mã <b>${escapeHtml(dossier.code)}</b> (<b>Phiên bản v${nextVersion}</b>).</p>
+          <p>Hệ thống đã tự động kết xuất lại bộ file Word (.docx) và PDF (.pdf) phiên bản <b>v${nextVersion}</b> khớp 100% với dữ liệu mới. Kính mời Chuyên viên vào kiểm tra và xét duyệt lại.</p>
         </div>
       `,
       stepName: `Bước 2B [Luồng False] - Nộp lại (v${nextVersion})`,
     });
 
     return updated;
+  },
+
+  // =========================================================================
+  // BƯỚC 2B (TÙY CHỌN): Thầy/Cô tải trực tiếp tệp Word/PDF đã tự sửa lên để nộp lại
+  // =========================================================================
+  async resubmitWithFiles(id, uploadedFiles = [], user, extra = {}) {
+    const dossier = await dossierRepository.findById(id);
+    if (!dossier) throw Object.assign(new Error('Không tìm thấy hồ sơ.'), { statusCode: 404 });
+    if (!Array.isArray(uploadedFiles) || uploadedFiles.length === 0) {
+      throw Object.assign(new Error('Vui lòng chọn ít nhất 01 tệp Word (.docx) hoặc PDF (.pdf).'), { statusCode: 400 });
+    }
+
+    const prevStatus = dossier.status;
+    const prevVersion = Number(dossier.current_version || 1);
+    const nextVersion = prevVersion + 1;
+    const actorName = user?.name || dossier.createdBy?.name || 'Thầy/Cô Giảng viên';
+
+    const prevStatus1a = dossier.status_1a || 'PENDING';
+    const prevStatus2a = dossier.status_2a || 'PENDING';
+    const targetForm = extra.targetForm || dossier.rejected_target || null;
+    const isOnly1a = targetForm === '1a' || (prevStatus1a === 'RETURNED' && prevStatus2a !== 'RETURNED');
+    const isOnly2a = targetForm === '2a' || (prevStatus2a === 'RETURNED' && prevStatus1a !== 'RETURNED');
+
+    const nextStatus1a = isOnly2a ? prevStatus1a : prevStatus1a === 'RETURNED' ? 'PENDING' : prevStatus1a;
+    const nextStatus2a = isOnly1a ? prevStatus2a : prevStatus2a === 'RETURNED' ? 'PENDING' : prevStatus2a;
+
+    const existingFormData = { ...(dossier.form_data || dossier.formData || {}) };
+    const activeRevisionFiles = {
+      ...(existingFormData._activeRevisionFiles && typeof existingFormData._activeRevisionFiles === 'object'
+        ? existingFormData._activeRevisionFiles
+        : {}),
+    };
+    const batchAssignedSlots = new Set();
+    const batchSlotDocx = {};
+    const batchSlotPdf = {};
+    const uploadedMeta = [];
+    let primaryDocxUrl = dossier.generated_docx_path || dossier.docx_file_url || null;
+    let primaryPdfUrl = dossier.generated_pdf_path || null;
+    let nextToTrinhUrl = dossier.to_trinh_docx_url || null;
+    let nextKeHoachUrl = dossier.ke_hoach_docx_url || null;
+    const uploadedAtIso = new Date().toISOString();
+
+    for (const f of uploadedFiles) {
+      const ext = path.extname(f.originalname || f.filename || '').toLowerCase();
+      const folder = ext === '.pdf' ? 'pdf' : 'docx';
+      const fileUrl = `/uploads/${folder}/${f.filename}`;
+      const sizeKb = `${((f.size || 0) / 1024).toFixed(1)} KB`;
+      const decodedName = Buffer.from(f.originalname || f.filename, 'latin1').toString('utf8');
+      const displayName = /[\uFFFD]/.test(decodedName) ? (f.originalname || f.filename) : decodedName;
+
+      let slot;
+      if (isOnly1a) {
+        slot = '1a';
+      } else if (isOnly2a) {
+        slot = '2a';
+      } else if (/2[a-d]|ke.?hoach|kế.?hoạch/i.test(displayName)) {
+        slot = '2a';
+      } else if (/1[a-d]|to.?trinh|tờ.?trình/i.test(displayName)) {
+        slot = '1a';
+      } else if (!batchAssignedSlots.has('1a')) {
+        slot = '1a';
+      } else {
+        slot = '2a';
+      }
+      batchAssignedSlots.add(slot);
+
+      let convertedPdfUrl = null;
+      if (ext === '.docx') {
+        batchSlotDocx[slot] = fileUrl;
+        primaryDocxUrl = fileUrl;
+        if (slot === '1a') nextToTrinhUrl = fileUrl;
+        else nextKeHoachUrl = fileUrl;
+
+        const converted = await convertUploadedDocxToPdf(fileUrl);
+        if (converted?.pdfUrl) {
+          convertedPdfUrl = converted.pdfUrl;
+          if (!batchSlotPdf[slot]) {
+            batchSlotPdf[slot] = converted.pdfUrl;
+          }
+          primaryPdfUrl = converted.pdfUrl;
+          await execute(
+            `INSERT INTO attachments (id, dossier_id, file_name, file_path, file_url, file_type, file_size, uploaded_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              'att-' + randomUUID(),
+              dossier.id,
+              displayName.replace(/\.docx$/i, '.pdf').slice(0, 255),
+              converted.pdfUrl,
+              converted.pdfUrl,
+              'PRECHECK_PDF',
+              `${(fs.statSync(converted.pdfAbs).size / 1024).toFixed(1)} KB`,
+              user?.id || dossier.user_id,
+            ]
+          );
+        }
+
+        activeRevisionFiles[slot] = {
+          name: displayName,
+          docxUrl: fileUrl,
+          pdfUrl: batchSlotPdf[slot] || convertedPdfUrl || null,
+          version: nextVersion,
+          uploadedAt: uploadedAtIso,
+          uploadedBy: actorName,
+          note: extra.note || '',
+        };
+      } else if (ext === '.pdf') {
+        batchSlotPdf[slot] = fileUrl;
+        primaryPdfUrl = fileUrl;
+        activeRevisionFiles[slot] = {
+          name: displayName,
+          docxUrl: batchSlotDocx[slot] || null,
+          pdfUrl: fileUrl,
+          version: nextVersion,
+          uploadedAt: uploadedAtIso,
+          uploadedBy: actorName,
+          note: extra.note || '',
+        };
+      }
+
+      uploadedMeta.push({
+        name: displayName,
+        url: fileUrl,
+        pdfUrl: ext === '.pdf' ? fileUrl : convertedPdfUrl,
+        docxUrl: ext === '.docx' ? fileUrl : null,
+        slot,
+        size: sizeKb,
+        ext,
+        version: nextVersion,
+        uploadedAt: uploadedAtIso,
+        uploadedBy: actorName,
+        note: extra.note || '',
+      });
+
+      const fileType = ext === '.docx' ? (slot === '2a' ? 'KE_HOACH_DOCX' : 'TO_TRINH_DOCX') : 'PRECHECK_PDF';
+      await execute(
+        `INSERT INTO attachments (id, dossier_id, file_name, file_path, file_url, file_type, file_size, uploaded_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          'att-' + randomUUID(),
+          dossier.id,
+          displayName.slice(0, 255),
+          fileUrl,
+          fileUrl,
+          fileType,
+          sizeKb,
+          user?.id || dossier.user_id,
+        ]
+      );
+    }
+
+    if (activeRevisionFiles['1a']?.pdfUrl) {
+      primaryPdfUrl = activeRevisionFiles['1a'].pdfUrl;
+    } else if (activeRevisionFiles['2a']?.pdfUrl) {
+      primaryPdfUrl = activeRevisionFiles['2a'].pdfUrl;
+    }
+    if (activeRevisionFiles['1a']?.docxUrl) {
+      primaryDocxUrl = activeRevisionFiles['1a'].docxUrl;
+    } else if (activeRevisionFiles['2a']?.docxUrl) {
+      primaryDocxUrl = activeRevisionFiles['2a'].docxUrl;
+    }
+
+    const prevRevisionUploads = Array.isArray(existingFormData._uploadedRevisionFiles)
+      ? existingFormData._uploadedRevisionFiles
+      : [];
+    existingFormData._uploadedRevisionFiles = [...uploadedMeta, ...prevRevisionUploads].slice(0, 20);
+    existingFormData._activeRevisionFiles = activeRevisionFiles;
+
+    const currentTimeline = Array.isArray(dossier.timeline_logs) ? [...dossier.timeline_logs] : [];
+    const fileListText = uploadedMeta.map((m) => m.name).join(', ');
+    currentTimeline.push({
+      step: currentTimeline.length + 1,
+      status: 'SUBMITTED',
+      title: `Đã tải tệp chỉnh sửa & nộp lại (Phiên bản v${nextVersion})`,
+      timestamp: new Date().toISOString(),
+      note: extra.note
+        ? `Tệp tải lên: ${fileListText}. Ghi chú: ${extra.note}`
+        : `Thầy/Cô đã tải lên tệp tự chỉnh sửa (${fileListText}) và nộp lại để Phòng KH&CN thẩm định.`,
+    });
+
+    const updated = await dossierRepository.update(id, {
+      status: 'SUBMITTED',
+      status_1a: nextStatus1a,
+      status_2a: nextStatus2a,
+      rejected_target: null,
+      rejection_reason_1a: isOnly2a ? dossier.rejection_reason_1a : null,
+      rejection_reason_2a: isOnly1a ? dossier.rejection_reason_2a : null,
+      revision_note: null,
+      current_version: nextVersion,
+      form_data: existingFormData,
+      generated_docx_path: primaryDocxUrl,
+      docx_file_url: primaryDocxUrl,
+      to_trinh_docx_url: nextToTrinhUrl,
+      ke_hoach_docx_url: nextKeHoachUrl,
+      generated_pdf_path: primaryPdfUrl,
+      submitted_at: new Date(),
+      timeline_logs: currentTimeline,
+    });
+
+    await dossierRepository.saveVersion({
+      id: 'ver-' + randomUUID(),
+      dossierId: dossier.id,
+      versionNumber: nextVersion,
+      formData: existingFormData,
+      generatedDocxPath: primaryDocxUrl,
+      generatedPdfPath: primaryPdfUrl,
+      editedById: user?.id || dossier.user_id,
+      editedByName: actorName,
+      changeSummary: `Tải lên tệp tự chỉnh sửa (${fileListText}) — Phiên bản v${nextVersion}${extra.note ? `: ${extra.note}` : ''}`,
+    });
+
+    await auditRepository.create({
+      dossierId: dossier.id,
+      actorId: user?.id || dossier.user_id,
+      actorName,
+      actorRole: user?.role || 'USER',
+      action: 'RESUBMIT',
+      fromStatus: prevStatus,
+      toStatus: 'SUBMITTED',
+      notes: `Thầy/Cô tải tệp tự chỉnh sửa (${fileListText}) và nộp lại (v${nextVersion})${extra.note ? ` — ${extra.note}` : ''}.`,
+    });
+
+    await emailService.sendEmail({
+      dossierId: dossier.id,
+      recipientEmail: config.smtp.adminNotificationEmail,
+      recipientName: 'Phòng KH&CN',
+      subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code}: Đã tải tệp chỉnh sửa & nộp lại (v${nextVersion})`,
+      content: `
+        <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+          <h3 style="color: #0F4C81;">Kính gửi Phòng KH&amp;CN,</h3>
+          <p>Thầy/Cô <b>${escapeHtml(actorName)}</b> vừa tải lên tệp chỉnh sửa từ máy cá nhân cho hồ sơ mã <b>${escapeHtml(dossier.code)}</b> (<b>Phiên bản v${nextVersion}</b>).</p>
+          <p><b>Tệp đã tải lên:</b> ${escapeHtml(fileListText)}</p>
+          ${extra.note ? `<p><b>Ghi chú của giảng viên:</b> ${escapeHtml(extra.note)}</p>` : ''}
+          <p>Kính mời Chuyên viên vào hệ thống tải tệp và kiểm tra xét duyệt.</p>
+        </div>
+      `,
+      stepName: `Bước 2B - Tải tệp chỉnh sửa & nộp lại (v${nextVersion})`,
+    });
+
+    return updated;
+  },
+
+  // Lấy bản PDF của tệp chỉnh sửa Giảng viên đã tải lên (tự chuyển .docx -> .pdf khi cần)
+  async getRevisionFilePdf(id, fileUrl) {
+    const dossier = await dossierRepository.findById(id);
+    if (!dossier) throw Object.assign(new Error('Không tìm thấy hồ sơ.'), { statusCode: 404 });
+    const formData = { ...(dossier.form_data || dossier.formData || {}) };
+    const uploads = Array.isArray(formData._uploadedRevisionFiles) ? formData._uploadedRevisionFiles : [];
+    const entry = uploads.find((f) => f && (f.url === fileUrl || f.docxUrl === fileUrl || f.pdfUrl === fileUrl));
+    if (!entry) throw Object.assign(new Error('Tệp không thuộc hồ sơ này.'), { statusCode: 404 });
+
+    const baseName = String(entry.name || `${dossier.code}-chinh-sua`).replace(/\.(docx|pdf)$/i, '') + '.pdf';
+    const existingPdf = entry.pdfUrl || (String(entry.url || '').toLowerCase().endsWith('.pdf') ? entry.url : null);
+    if (existingPdf) {
+      const abs = resolveUploadAbsolutePath(existingPdf);
+      if (abs && fs.existsSync(abs)) return { filePath: abs, fileName: baseName };
+    }
+
+    const docxUrl = entry.docxUrl || (String(entry.url || '').toLowerCase().endsWith('.docx') ? entry.url : null);
+    if (!docxUrl) throw Object.assign(new Error('Không tìm thấy tệp gốc trên máy chủ.'), { statusCode: 404 });
+    const converted = await convertUploadedDocxToPdf(docxUrl);
+    if (!converted) {
+      throw Object.assign(
+        new Error('Máy chủ chưa chuyển được tệp Word sang PDF (cần Microsoft Word hoặc LibreOffice). Vui lòng tải bản Word.'),
+        { statusCode: 503 }
+      );
+    }
+
+    // Ghi nhớ pdfUrl để lần sau không phải chuyển đổi lại
+    formData._uploadedRevisionFiles = uploads.map((f) => (f === entry ? { ...f, pdfUrl: converted.pdfUrl } : f));
+    if (formData._activeRevisionFiles && typeof formData._activeRevisionFiles === 'object') {
+      const active = { ...formData._activeRevisionFiles };
+      for (const slot of Object.keys(active)) {
+        if (active[slot]?.docxUrl === docxUrl && !active[slot].pdfUrl) active[slot] = { ...active[slot], pdfUrl: converted.pdfUrl };
+      }
+      formData._activeRevisionFiles = active;
+    }
+    await dossierRepository.update(id, { form_data: formData });
+    return { filePath: converted.pdfAbs, fileName: baseName };
   },
 
   async updateFormData(id, formData, user, _status = 'SUBMITTED') {
@@ -840,13 +1277,13 @@ export const dossierService = {
         subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code}: Yêu cầu tải lại bản ký phòng ban & minh chứng`,
         content: `
           <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-            <h3 style="color: #b91c1c;">Kính gửi Thầy/Cô ${applicantName},</h3>
-            <p>Hồ sơ chuyển giao công nghệ mã <b>${dossier.code}</b> đã được Cô Admin trả về bước trước để Thầy/Cô kiểm tra và <b>tải lại bản ký phòng ban (Tờ trình, Kế hoạch) và minh chứng</b>.</p>
+            <h3 style="color: #b91c1c;">Kính gửi Thầy/Cô ${escapeHtml(applicantName)},</h3>
+            <p>Hồ sơ chuyển giao công nghệ mã <b>${escapeHtml(dossier.code)}</b> đã được Phòng KH&amp;CN trả về bước trước để Thầy/Cô kiểm tra và <b>tải lại bản ký phòng ban (Tờ trình, Kế hoạch) và minh chứng</b>.</p>
             <div style="background: #fef2f2; border-left: 4px solid #ef4444; padding: 14px; margin: 16px 0; color: #991b1b;">
-              <b>Lý do / Ghi chú từ Cô Admin:</b><br/>
-              <div style="margin-top: 6px; white-space: pre-line;">${cleanNote}</div>
+              <b>Lý do / Ghi chú từ Phòng KH&amp;CN:</b><br/>
+              <div style="margin-top: 6px; white-space: pre-line;">${escapeHtml(cleanNote)}</div>
             </div>
-            <p>Thầy/Cô vui lòng truy cập hệ thống, kiểm tra lại các tệp đã ký và minh chứng, sau đó tải lên lại để Phòng KH&CN tiếp tục xét duyệt.</p>
+            <p>Thầy/Cô vui lòng truy cập hệ thống, kiểm tra lại các tệp đã ký và minh chứng, sau đó tải lên lại để Phòng KH&amp;CN tiếp tục xét duyệt.</p>
           </div>
         `,
         stepName: 'Bước 4 - Trả về tải lại bản ký & minh chứng',
@@ -889,26 +1326,69 @@ export const dossierService = {
       templateCode: planTemplate.code,
     };
 
-    // Sinh hai PDF theo đúng cặp mẫu và cấu hình phê duyệt của Admin
-    const latestDocGen1a = await documentGeneratorService.generateVersionedDocuments({
-      code: `${dossier.code}-${proposalTemplate.key}`,
-      formData: formData1a,
-      templateId: proposalTemplate.id,
-      templateCode: proposalTemplate.code,
-      templateTitle: proposalTemplate.title,
-      version: currentVer,
-      previousFiles: [],
-    });
+    // Ưu tiên dùng tệp chỉnh tay Giảng viên vừa tải lên (nếu có); ngược lại kết xuất từ Web Form
+    const resolveApprovedSlot = async (slot, tmpl, formDataForSlot) => {
+      const rev = resolveActiveRevisionSlot(dossier, slot);
+      if (rev) {
+        let pdfUrl = rev.pdfUrl;
+        let pdfAbs = rev.pdfAbs;
+        if (!pdfAbs && rev.docxUrl) {
+          const converted = await convertUploadedDocxToPdf(rev.docxUrl);
+          if (converted) {
+            pdfUrl = converted.pdfUrl;
+            pdfAbs = converted.pdfAbs;
+          }
+        }
+        if (pdfAbs) {
+          return {
+            generatedDocxUrl: rev.docxUrl || (slot === '1a' ? dossier.to_trinh_docx_url : dossier.ke_hoach_docx_url) || dossier.generated_docx_path,
+            generatedPdfUrl: pdfUrl,
+            generatedPdfPath: pdfAbs,
+            attachment: {
+              filename: `${dossier.code}_Mau_${tmpl.key}_v${currentVer}.pdf`,
+              path: pdfAbs,
+              contentType: 'application/pdf',
+            },
+          };
+        }
+        if (rev.docxAbs) {
+          return {
+            generatedDocxUrl: rev.docxUrl,
+            generatedPdfUrl: dossier.generated_pdf_path || null,
+            generatedPdfPath: null,
+            attachment: {
+              filename: rev.name || `${dossier.code}_Mau_${tmpl.key}_v${currentVer}.docx`,
+              path: rev.docxAbs,
+              contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            },
+          };
+        }
+      }
 
-    const latestDocGen2a = await documentGeneratorService.generateVersionedDocuments({
-      code: `${dossier.code}-${planTemplate.key}`,
-      formData: formData2a,
-      templateId: planTemplate.id,
-      templateCode: planTemplate.code,
-      templateTitle: planTemplate.title,
-      version: currentVer,
-      previousFiles: [],
-    });
+      const generated = await documentGeneratorService.generateVersionedDocuments({
+        code: `${dossier.code}-${tmpl.key}`,
+        formData: formDataForSlot,
+        templateId: tmpl.id,
+        templateCode: tmpl.code,
+        templateTitle: tmpl.title,
+        version: currentVer,
+        previousFiles: [],
+      });
+      return {
+        ...generated,
+        attachment: {
+          filename: `${dossier.code}_Mau_${tmpl.key}_v${currentVer}.pdf`,
+          path: generated.generatedPdfPath,
+          contentType: 'application/pdf',
+        },
+      };
+    };
+
+    const latestDocGen1a = await resolveApprovedSlot('1a', proposalTemplate, formData1a);
+    const latestDocGen2a = await resolveApprovedSlot('2a', planTemplate, formData2a);
+
+    const primaryApprovedDocxUrl = latestDocGen1a.generatedDocxUrl || latestDocGen2a.generatedDocxUrl || dossier.generated_docx_path;
+    const primaryApprovedPdfUrl = latestDocGen1a.generatedPdfUrl || latestDocGen2a.generatedPdfUrl || dossier.generated_pdf_path;
 
     const currentTimeline = Array.isArray(dossier.timeline_logs) ? [...dossier.timeline_logs] : [];
     currentTimeline.push({
@@ -927,11 +1407,11 @@ export const dossierService = {
       rejection_reason_1a: null,
       rejection_reason_2a: null,
       review_notes: cleanNote,
-      generated_docx_path: latestDocGen1a.generatedDocxUrl,
-      generated_pdf_path: latestDocGen1a.generatedPdfUrl,
-      docx_file_url: latestDocGen1a.generatedDocxUrl,
-      approved_pdf_path: latestDocGen1a.generatedPdfUrl,
-      precheck_pdf_url: latestDocGen1a.generatedPdfUrl,
+      generated_docx_path: primaryApprovedDocxUrl,
+      generated_pdf_path: primaryApprovedPdfUrl,
+      docx_file_url: primaryApprovedDocxUrl,
+      approved_pdf_path: primaryApprovedPdfUrl,
+      precheck_pdf_url: primaryApprovedPdfUrl,
       reviewed_at: new Date(),
       timeline_logs: currentTimeline,
     });
@@ -940,13 +1420,17 @@ export const dossierService = {
     await auditRepository.create({
       dossierId: dossier.id,
       actorId: adminUser?.id || 'usr-admin',
-      actorName: adminUser?.name || 'Cô Admin (Phòng KH&CN)',
-      actorRole: 'ADMIN',
+      actorName: adminUser?.name || 'Phòng KH&CN',
+      actorRole: adminUser?.role || 'KHCN_REVIEWER',
       action: 'APPROVE_VALIDATED',
       fromStatus: prevStatus,
       toStatus: 'VALIDATED',
-      notes: `Admin nhấn Duyệt (VALIDATED) cho phiên bản v${currentVer}. Đã chốt 2 file PDF chuẩn (Mẫu ${proposalTemplate.key} & Mẫu ${planTemplate.key}) v${currentVer} và ghi nhận thông báo email kèm attachment.`,
+      notes: `Chuyên viên duyệt hợp lệ (VALIDATED) cho phiên bản v${currentVer}. Đã chốt 2 file chuẩn (Mẫu ${proposalTemplate.key} & Mẫu ${planTemplate.key}) v${currentVer} và ghi nhận thông báo email kèm attachment.`,
     });
+
+    const emailAttachments = [latestDocGen1a.attachment, latestDocGen2a.attachment].filter(
+      (att) => att && att.path && fs.existsSync(att.path)
+    );
 
     await emailService.sendEmail({
       dossierId: dossier.id,
@@ -955,32 +1439,21 @@ export const dossierService = {
       subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code} (v${currentVer}) ĐÃ ĐƯỢC DUYỆT - Kèm PDF Mẫu ${proposalTemplate.key} & Mẫu ${planTemplate.key} đi trình ký`,
       content: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-          <h3 style="color: #1e3a8a;">Kính gửi Thầy/Cô ${applicantName},</h3>
-          <p>Hồ sơ CGCN mã <b>${dossier.code}</b> (<b>Phiên bản v${currentVer}</b>) đã được Cô Admin xét duyệt <b>ĐÃ HỢP LỆ (VALIDATED)</b>.</p>
-          <p>Hai file PDF chuẩn (<b>Mẫu ${proposalTemplate.key} - Tờ trình</b> và <b>Mẫu ${planTemplate.key} - Kế hoạch</b>) của phiên bản <b>v${currentVer}</b> theo cấu hình duyệt của Admin đã được <b>đính kèm trực tiếp trong email này</b>.</p>
+          <h3 style="color: #1e3a8a;">Kính gửi Thầy/Cô ${escapeHtml(applicantName)},</h3>
+          <p>Hồ sơ CGCN mã <b>${escapeHtml(dossier.code)}</b> (<b>Phiên bản v${currentVer}</b>) đã được Phòng KH&amp;CN xét duyệt <b>ĐÃ HỢP LỆ (VALIDATED)</b>.</p>
+          <p>Hai file chuẩn (<b>Mẫu ${escapeHtml(proposalTemplate.key)} - Tờ trình</b> và <b>Mẫu ${escapeHtml(planTemplate.key)} - Kế hoạch</b>) của phiên bản <b>v${currentVer}</b> đã được <b>đính kèm trực tiếp trong email này</b>.</p>
           <div style="background: #eff6ff; border-left: 4px solid #3b82f6; padding: 12px; margin: 16px 0;">
             <b>Hướng dẫn bước tiếp theo:</b>
             <ol style="margin: 8px 0 0 16px; padding: 0;">
-              <li>Tải 2 file PDF chuẩn (Mẫu ${proposalTemplate.key} & Mẫu ${planTemplate.key}) đính kèm trong email (hoặc bấm nút <b>"Tải PDF Mẫu ${proposalTemplate.key}" / "Tải PDF Mẫu ${planTemplate.key}"</b> trên trang Chi tiết đơn).</li>
+              <li>Tải 2 file chuẩn (Mẫu ${escapeHtml(proposalTemplate.key)} &amp; Mẫu ${escapeHtml(planTemplate.key)}) đính kèm trong email (hoặc bấm nút <b>"Tải PDF Mẫu ${escapeHtml(proposalTemplate.key)}" / "Tải PDF Mẫu ${escapeHtml(planTemplate.key)}"</b> trên trang Chi tiết đơn).</li>
               <li>Đem trình ký Lãnh đạo Khoa / Phòng ban.</li>
-              <li>Sau khi có chữ ký phòng ban, vào khung thao tác bên phải trên trang Chi tiết đơn để <b>Upload lại file đã ký + minh chứng</b>.</li>
+              <li>Sau khi có chữ ký phòng ban, vào khung thao tác trên trang Chi tiết đơn để <b>Upload lại file đã ký + minh chứng</b>.</li>
             </ol>
           </div>
         </div>
       `,
       stepName: `Bước 3 - Duyệt hợp lệ & Gửi PDF ${proposalTemplate.key} + ${planTemplate.key} (v${currentVer})`,
-      attachments: [
-        {
-          filename: `${dossier.code}_Mau_${proposalTemplate.key}_v${currentVer}.pdf`,
-          path: latestDocGen1a.generatedPdfPath,
-          contentType: 'application/pdf',
-        },
-        {
-          filename: `${dossier.code}_Mau_${planTemplate.key}_v${currentVer}.pdf`,
-          path: latestDocGen2a.generatedPdfPath,
-          contentType: 'application/pdf',
-        },
-      ],
+      attachments: emailAttachments,
     });
 
     return updated;
@@ -1010,32 +1483,21 @@ export const dossierService = {
       fs.mkdirSync(signedDir, { recursive: true });
     }
 
-    const cleanEvidence = rawEvidence.map((ev, idx) => {
-      const rawName = String(ev?.name || `minh-chung-${idx + 1}.pdf`);
-      const safeFileName = `${dossier.code}-${Date.now()}-${rawName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-      let resolvedUrl = ev?.url || `/uploads/signed/${safeFileName}`;
-
-      if (typeof ev?.dataUrl === 'string' && ev.dataUrl.includes('base64,')) {
-        try {
-          const base64Part = ev.dataUrl.split('base64,')[1];
-          const fileBuffer = Buffer.from(base64Part, 'base64');
-          const destPath = path.join(signedDir, safeFileName);
-          fs.writeFileSync(destPath, fileBuffer);
-          resolvedUrl = `/uploads/signed/${safeFileName}`;
-        } catch (writeErr) {
-          console.warn('[uploadFacultySignature] Không ghi được file base64:', writeErr.message);
-        }
-      }
-
-      return {
-        name: rawName,
-        url: resolvedUrl,
-        size: ev?.size || '',
-        mimeType: ev?.mimeType || (rawName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : ''),
-        type: rawName.toLowerCase().endsWith('.pdf') ? 'DEPARTMENT_SIGNED_PDF' : 'EVIDENCE',
-        uploadedAt: new Date().toISOString(),
-      };
-    });
+    // Chỉ chấp nhận tệp đã được multer + verifyUploadedFiles xác thực định dạng & lưu an toàn;
+    // tuyệt đối không ghi tệp tùy ý từ chuỗi base64 dataUrl.
+    const cleanEvidence = rawEvidence
+      .filter((ev) => ev && typeof ev.url === 'string' && ev.url.startsWith('/uploads/'))
+      .map((ev, idx) => {
+        const rawName = String(ev?.name || `minh-chung-${idx + 1}.pdf`).slice(0, 200);
+        return {
+          name: rawName,
+          url: ev.url,
+          size: ev?.size || '',
+          mimeType: ev?.mimeType || (rawName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : ''),
+          type: rawName.toLowerCase().endsWith('.pdf') ? 'DEPARTMENT_SIGNED_PDF' : 'EVIDENCE',
+          uploadedAt: new Date().toISOString(),
+        };
+      });
 
     const signedUrl =
       cleanEvidence.find((f) => f.url?.toLowerCase().endsWith('.pdf'))?.url ||
@@ -1076,7 +1538,7 @@ export const dossierService = {
       dossierId: dossier.id,
       actorId: user?.id || dossier.user_id,
       actorName: applicantName,
-      actorRole: 'USER',
+      actorRole: user?.role || 'USER',
       action: 'UPLOAD_DEPARTMENT_SIGNED',
       fromStatus: prevStatus,
       toStatus: 'PENDING_SIGNED_REVIEW',
@@ -1086,14 +1548,14 @@ export const dossierService = {
     await emailService.sendEmail({
       dossierId: dossier.id,
       recipientEmail: config.smtp.adminNotificationEmail,
-      recipientName: 'Cô Admin (Phòng KH&CN)',
+      recipientName: 'Phòng KH&CN',
       subject: `[CTUMP DocuGov] Thầy/Cô đã upload bản ký phòng ban: ${dossier.code} - Chờ duyệt`,
       content: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-          <h3 style="color: #1e3a8a;">Kính gửi Cô Admin (Phòng KH&CN),</h3>
-          <p>Thầy/Cô <b>${applicantName}</b> vừa tải lên <b>bản PDF đã có chữ ký phòng ban</b> và <b>${cleanEvidence.length} tệp minh chứng</b> cho hồ sơ mã <b>${dossier.code}</b>.</p>
+          <h3 style="color: #1e3a8a;">Kính gửi Phòng KH&amp;CN,</h3>
+          <p>Thầy/Cô <b>${escapeHtml(applicantName)}</b> vừa tải lên <b>bản PDF đã có chữ ký phòng ban</b> và <b>${cleanEvidence.length} tệp minh chứng</b> cho hồ sơ mã <b>${escapeHtml(dossier.code)}</b>.</p>
           <p>Trạng thái hiện tại: <b style="color: #d97706;">PENDING_SIGNED_REVIEW (Chờ duyệt)</b>.</p>
-          <p>Kính mời Cô Admin kiểm tra file ký phòng ban và nhấn nút <b>"Chuyển sang Chờ ký Hiệu trưởng"</b>.</p>
+          <p>Kính mời Chuyên viên kiểm tra file ký phòng ban và nhấn nút <b>"Chuyển sang Chờ ký Hiệu trưởng"</b>.</p>
         </div>
       `,
       stepName: 'Bước 4 - Upload bản ký phòng ban (Chờ duyệt)',
@@ -1135,12 +1597,12 @@ export const dossierService = {
     await auditRepository.create({
       dossierId: dossier.id,
       actorId: adminUser?.id || 'usr-admin',
-      actorName: adminUser?.name || 'Cô Admin (Phòng KH&CN)',
-      actorRole: 'ADMIN',
+      actorName: adminUser?.name || 'Phòng KH&CN',
+      actorRole: adminUser?.role || 'KHCN_REVIEWER',
       action: 'SUBMIT_TO_RECTOR',
       fromStatus: prevStatus,
       toStatus: 'WAITING_RECTOR_SIGNATURE',
-      notes: `Admin chuyển trạng thái sang WAITING_RECTOR_SIGNATURE (Chờ ký Hiệu trưởng). Ghi chú: "${cleanNote}"`,
+      notes: `Chuyển trạng thái sang WAITING_RECTOR_SIGNATURE (Chờ ký Hiệu trưởng). Ghi chú: "${cleanNote}"`,
     });
 
     await emailService.sendEmail({
@@ -1150,8 +1612,8 @@ export const dossierService = {
       subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code} đã chuyển sang Chờ ký Hiệu trưởng`,
       content: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-          <h3 style="color: #1e3a8a;">Kính gửi Thầy/Cô ${applicantName},</h3>
-          <p>Bản ký phòng ban và minh chứng của hồ sơ <b>${dossier.code}</b> đã được Phòng KH&CN kiểm tra hợp lệ.</p>
+          <h3 style="color: #1e3a8a;">Kính gửi Thầy/Cô ${escapeHtml(applicantName)},</h3>
+          <p>Bản ký phòng ban và minh chứng của hồ sơ <b>${escapeHtml(dossier.code)}</b> đã được Phòng KH&amp;CN kiểm tra hợp lệ.</p>
           <p>Hồ sơ hiện đã được chuyển sang trạng thái <b>Chờ ký Hiệu trưởng (WAITING_RECTOR_SIGNATURE)</b>. Ngay khi có chữ ký Hiệu trưởng, hệ thống sẽ gửi email kèm bản PDF hoàn tất đến Thầy/Cô.</p>
         </div>
       `,
@@ -1174,50 +1636,94 @@ export const dossierService = {
 
     const prevStatus = dossier.status;
     const currentVer = Number(dossier.current_version || 1);
-    const { decisionNumber, decisionDate, finalPdfUrl, finalPdfPath } = completionData;
+    const { decisionNumber, decisionDate, finalPdfUrl, finalPdfPath, finalFile1a, finalFile2a } = completionData;
     const applicantEmail =
       dossier.applicant_email || dossier.createdBy?.email || 'thayco.giangvien@ctump.edu.vn';
     const applicantName = dossier.createdBy?.name || 'Thầy/Cô';
-    const effectiveDecisionNumber =
-      sanitizeStringValue(decisionNumber) || `${dossier.code}/QĐ-ĐHYDCT`;
+    const rawDecision = sanitizeStringValue(decisionNumber);
+    const parseJsonSafe = (v) => {
+      if (!v) return {};
+      if (typeof v === 'object') return v;
+      try { return JSON.parse(v); } catch { return {}; }
+    };
+    const form1aObj = parseJsonSafe(dossier.form_data_1a || dossier.formData1a);
+    const formBaseObj = parseJsonSafe(dossier.form_data || dossier.formData);
+    const existingProposalNumber = sanitizeStringValue(
+      form1aObj?.proposal_number ||
+        formBaseObj?.proposal_number ||
+        formBaseObj?.so_to_trinh ||
+        dossier.decision_number ||
+        ''
+    );
+    const effectiveDecisionNumber = rawDecision
+      ? /^\d+$/.test(rawDecision)
+        ? formatDocumentNumber(rawDecision, '', 'QĐ', 'ĐHYDCT').formatted
+        : rawDecision
+      : existingProposalNumber || dossier.code;
     const effectiveDecisionDate =
       decisionDate || new Date().toISOString().slice(0, 10);
 
-    // Luôn đảm bảo có file PDF đã ký vật lý trên ổ đĩa để đính kèm vào Gmail SMTP
-    let resolvedPdfPath = finalPdfPath || resolveUploadAbsolutePath(finalPdfUrl);
-    let resolvedPdfUrl = finalPdfUrl;
+    const parsedEvidence = Array.isArray(dossier.evidence_files)
+      ? dossier.evidence_files
+      : (() => {
+          try { return JSON.parse(dossier.evidence_files || '[]'); } catch { return []; }
+        })();
+    const firstEvidencePdf = Array.isArray(parsedEvidence)
+      ? parsedEvidence.find((item) => /\.pdf$/i.test(String(item?.url || item?.name || '')))
+      : null;
+    const firstEvidenceAny = Array.isArray(parsedEvidence) ? parsedEvidence[0] : null;
+    const fallbackExistingSigned =
+      dossier.final_signed_pdf_path ||
+      dossier.final_pdf_url ||
+      dossier.faculty_signed_pdf_url ||
+      firstEvidencePdf?.url ||
+      dossier.pdf_url ||
+      firstEvidenceAny?.url ||
+      '';
+    const resolvedPdfUrl = finalPdfUrl || fallbackExistingSigned;
+    const resolvedPdfPath = finalPdfPath || (resolvedPdfUrl ? resolveUploadAbsolutePath(resolvedPdfUrl) : null);
 
-    if (!resolvedPdfPath || !fs.existsSync(resolvedPdfPath)) {
-      const currentFormData = dossier.form_data || dossier.formData || {};
-      const isMau2a =
-        String(dossier.template_id || dossier.templateId).includes('2a') ||
-        String(dossier.templateCode).includes('2a') ||
-        String(dossier.title || dossier.templateTitle).toLowerCase().includes('kế hoạch') ||
-        Boolean(currentFormData.plan_code || currentFormData.product_name);
-
-      const effectiveTemplateId = dossier.template_id || dossier.templateId || (isMau2a ? 'tmpl-cgcn-2a' : 'tmpl-cgcn-1a');
-      const effectiveTemplateCode = dossier.templateCode || (isMau2a ? 'Mẫu 2a-KH.CGCN' : 'Mẫu 1a-TT.CGCN');
-      const effectiveTemplateTitle =
-        dossier.templateTitle ||
-        dossier.title ||
-        (isMau2a
-          ? 'Kế hoạch tổ chức chuyển giao công nghệ trong trường'
-          : 'Tờ trình về việc chuyển giao tri thức từ kết quả đề tài nghiên cứu');
-
-      const signedGen = await documentGeneratorService.generateVersionedDocuments({
-        code: dossier.code,
-        formData: currentFormData,
-        templateId: effectiveTemplateId,
-        templateCode: effectiveTemplateCode,
-        templateTitle: effectiveTemplateTitle,
-        version: currentVer,
-        previousFiles: [],
-        isCompleted: true,
-        decisionNumber: effectiveDecisionNumber,
-      });
-      resolvedPdfPath = signedGen.generatedPdfPath;
-      resolvedPdfUrl = signedGen.generatedPdfUrl;
+    let sigInspection;
+    if (resolvedPdfPath && fs.existsSync(resolvedPdfPath) && /\.pdf$/i.test(resolvedPdfPath)) {
+      const pdfBytes = fs.readFileSync(resolvedPdfPath);
+      sigInspection = inspectPdfSignature(pdfBytes);
+      if (!sigInspection.isValidPdf) {
+        const err = new Error('Tệp tải lên không phải là định dạng PDF hợp lệ.');
+        err.statusCode = 400;
+        throw err;
+      }
+      if (process.env.REQUIRE_PKI_SIGNATURE === 'true' && !sigInspection.signatureValid) {
+        const err = new Error(
+          'Tệp PDF chưa có chữ ký số PAdES/PKCS#7 hợp lệ (ByteRange/SubFilter). Vui lòng ký số CA hoặc dùng chức năng Chứng thực Sao y điện tử.'
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+    } else {
+      if (process.env.REQUIRE_PKI_SIGNATURE === 'true') {
+        const err = new Error(
+          'Vui lòng tải lên tệp PDF đã ký ban hành (hoặc bản sao y điện tử hợp lệ) trước khi xác nhận Đã ký và lưu trữ theo Nghị định 30/2020/NĐ-CP.'
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+      const evidenceAbsPath = firstEvidenceAny?.url ? resolveUploadAbsolutePath(firstEvidenceAny.url) : null;
+      const hashSource =
+        evidenceAbsPath && fs.existsSync(evidenceAbsPath)
+          ? fs.readFileSync(evidenceAbsPath)
+          : Buffer.from(`${dossier.code}:${effectiveDecisionNumber}:${effectiveDecisionDate}`);
+      sigInspection = {
+        isValidPdf: true,
+        pageCount: Number(dossier.page_amount || 1) || 1,
+        signatureMode: 'WORKFLOW_ARCHIVED',
+        signatureValid: false,
+        sha256: createHash('sha256').update(hashSource).digest('hex'),
+      };
     }
+
+    const archiveYear = new Date(effectiveDecisionDate || Date.now()).getUTCFullYear() || new Date().getFullYear();
+    const seqTail = String(dossier.code || '').split('-').pop() || '0001';
+    const defaultFileCode = dossier.file_code || `CTUMP.${archiveYear}.KHCN.01.${seqTail}`;
 
     const currentTimeline = Array.isArray(dossier.timeline_logs) ? [...dossier.timeline_logs] : [];
     currentTimeline.push({
@@ -1225,17 +1731,69 @@ export const dossierService = {
       status: 'SIGNED_ARCHIVED',
       title: 'Đã ký và lưu trữ',
       timestamp: new Date().toISOString(),
-      note: `Hoàn tất ký Hiệu trưởng (Số QĐ: ${effectiveDecisionNumber}) và lưu trữ hồ sơ vĩnh viễn`,
+      note: `Hoàn tất ký Hiệu trưởng (Số QĐ: ${effectiveDecisionNumber}) và lưu trữ hồ sơ vĩnh viễn (SHA-256: ${sigInspection.sha256.slice(0, 12)}...)`,
     });
+
+    const uploadedAtIso = new Date().toISOString();
+    const existingFinalMap =
+      formBaseObj?._finalSignedFiles && typeof formBaseObj._finalSignedFiles === 'object'
+        ? { ...formBaseObj._finalSignedFiles }
+        : {};
+    if (finalFile1a?.url) {
+      existingFinalMap['1a'] = {
+        name: finalFile1a.name,
+        url: finalFile1a.url,
+        size: finalFile1a.size,
+        uploadedAt: uploadedAtIso,
+      };
+    }
+    if (finalFile2a?.url) {
+      existingFinalMap['2a'] = {
+        name: finalFile2a.name,
+        url: finalFile2a.url,
+        size: finalFile2a.size,
+        uploadedAt: uploadedAtIso,
+      };
+    }
+
+    for (const meta of [finalFile1a, finalFile2a]) {
+      if (meta?.url) {
+        await execute(
+          `INSERT INTO attachments (id, dossier_id, file_name, file_path, file_url, file_type, file_size, uploaded_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            'att-' + randomUUID(),
+            dossier.id,
+            String(meta.name || 'signed.pdf').slice(0, 255),
+            meta.url,
+            meta.url,
+            'FINAL_DECISION_PDF',
+            meta.size || '',
+            adminUser?.id || dossier.user_id,
+          ]
+        );
+      }
+    }
+
+    const nextFormData =
+      Object.keys(existingFinalMap).length > 0
+        ? { ...formBaseObj, _finalSignedFiles: existingFinalMap }
+        : formBaseObj;
 
     const updated = await dossierRepository.update(id, {
       status: 'SIGNED_ARCHIVED',
       decision_number: effectiveDecisionNumber,
       decision_date: effectiveDecisionDate,
+      form_data: nextFormData,
       final_signed_pdf_path: resolvedPdfUrl,
       final_pdf_url: resolvedPdfUrl,
       khcn_signed: true,
       bgh_signed: true,
+      file_code: defaultFileCode,
+      page_amount: sigInspection.pageCount,
+      signature_mode: completionData.signatureMode || sigInspection.signatureMode,
+      signature_verified: sigInspection.signatureValid,
+      archive_sha256: sigInspection.sha256,
       completed_at: new Date(),
       timeline_logs: currentTimeline,
     });
@@ -1243,13 +1801,38 @@ export const dossierService = {
     await auditRepository.create({
       dossierId: dossier.id,
       actorId: adminUser?.id || 'usr-admin',
-      actorName: adminUser?.name || 'Cô Admin (Phòng KH&CN)',
-      actorRole: 'ADMIN',
+      actorName: adminUser?.name || 'Văn thư - Lưu trữ',
+      actorRole: adminUser?.role || 'CLERK',
       action: 'SIGN_AND_ARCHIVE',
       fromStatus: prevStatus,
       toStatus: 'SIGNED_ARCHIVED',
-      notes: `Xác nhận "Đã ký và lưu trữ" (SIGNED_ARCHIVED). Số QĐ: ${effectiveDecisionNumber}. Đã ghi nhận thông báo email đính kèm bản PDF có chữ ký cuối cùng.`,
+      notes: `Xác nhận "Đã ký và lưu trữ" (SIGNED_ARCHIVED). Số QĐ: ${effectiveDecisionNumber}. Đã ghi nhận thông báo email hoàn tất hồ sơ cho Thầy/Cô.`,
     });
+
+    const proposalKey = pairedTemplate(dossier, '1').key;
+    const planKey = pairedTemplate(dossier, '2').key;
+    const finalAttachments = [];
+    if (finalFile1a?.path && fs.existsSync(finalFile1a.path)) {
+      finalAttachments.push({
+        filename: `${dossier.code}_Mau_${proposalKey}_Da_Ky_Luu_Tru.pdf`,
+        path: finalFile1a.path,
+        contentType: 'application/pdf',
+      });
+    }
+    if (finalFile2a?.path && fs.existsSync(finalFile2a.path)) {
+      finalAttachments.push({
+        filename: `${dossier.code}_Mau_${planKey}_Da_Ky_Luu_Tru.pdf`,
+        path: finalFile2a.path,
+        contentType: 'application/pdf',
+      });
+    }
+    if (finalAttachments.length === 0 && resolvedPdfPath && fs.existsSync(resolvedPdfPath)) {
+      finalAttachments.push({
+        filename: `${dossier.code}_Da_Ky_Luu_Tru.pdf`,
+        path: resolvedPdfPath,
+        contentType: 'application/pdf',
+      });
+    }
 
     await emailService.sendEmail({
       dossierId: dossier.id,
@@ -1258,24 +1841,18 @@ export const dossierService = {
       subject: `[CTUMP DocuGov] Hồ sơ ${dossier.code} ĐÃ KÝ VÀ LƯU TRỮ - Kèm file PDF chính thức`,
       content: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-          <h3 style="color: #047857;">Kính gửi Thầy/Cô ${applicantName},</h3>
-          <p>Chúc mừng Thầy/Cô! Hồ sơ chuyển giao công nghệ mã <b>${dossier.code}</b> (${dossier.title}) đã được Hiệu trưởng ký duyệt hoàn tất và lưu trữ chính thức (<b>SIGNED_ARCHIVED</b>).</p>
+          <h3 style="color: #047857;">Kính gửi Thầy/Cô ${escapeHtml(applicantName)},</h3>
+          <p>Chúc mừng Thầy/Cô! Hồ sơ chuyển giao công nghệ mã <b>${escapeHtml(dossier.code)}</b> (${escapeHtml(dossier.title)}) đã được Hiệu trưởng ký duyệt hoàn tất và lưu trữ chính thức (<b>SIGNED_ARCHIVED</b>).</p>
           <table style="border-collapse: collapse; width: 100%; margin: 16px 0;">
-            <tr><td style="padding: 8px; border: 1px solid #ddd; background: #ecfdf5; width: 32%;"><b>Số Quyết định:</b></td><td style="padding: 8px; border: 1px solid #ddd;"><b>${effectiveDecisionNumber}</b></td></tr>
-            <tr><td style="padding: 8px; border: 1px solid #ddd; background: #ecfdf5;"><b>Ngày ký ban hành:</b></td><td style="padding: 8px; border: 1px solid #ddd;">${effectiveDecisionDate}</td></tr>
+            <tr><td style="padding: 8px; border: 1px solid #ddd; background: #ecfdf5; width: 32%;"><b>Số Quyết định:</b></td><td style="padding: 8px; border: 1px solid #ddd;"><b>${escapeHtml(effectiveDecisionNumber.trim())}</b></td></tr>
+            <tr><td style="padding: 8px; border: 1px solid #ddd; background: #ecfdf5;"><b>Ngày ký ban hành:</b></td><td style="padding: 8px; border: 1px solid #ddd;">${escapeHtml(effectiveDecisionDate)}</td></tr>
             <tr><td style="padding: 8px; border: 1px solid #ddd; background: #ecfdf5;"><b>Trạng thái:</b></td><td style="padding: 8px; border: 1px solid #ddd; color: #047857; font-weight: bold;">Đã ký và lưu trữ (SIGNED_ARCHIVED)</td></tr>
           </table>
-          <p>Văn bản PDF có chữ ký cuối cùng đã được <b>đính kèm trực tiếp trong email này</b> và sẵn sàng tải về tại trang <b>"Chi tiết đơn"</b> hoặc <b>"Hồ sơ của tôi"</b>.</p>
+          <p>Văn bản PDF chính thức đã sẵn sàng tải về tại trang <b>"Chi tiết đơn"</b> hoặc <b>"Đã ký &amp; Lưu trữ"</b>.</p>
         </div>
       `,
       stepName: 'Bước 6 - Đã ký và lưu trữ (Kèm PDF chính thức)',
-      attachments: [
-        {
-          filename: `${dossier.code}_Da_Ky_Luu_Tru.pdf`,
-          path: resolvedPdfPath,
-          contentType: 'application/pdf',
-        },
-      ],
+      attachments: finalAttachments,
     });
 
     return updated;
@@ -1303,14 +1880,6 @@ export const dossierService = {
   async exportPdf(id, overrideData = {}) {
     const dossier = await dossierRepository.findById(id);
     if (!dossier) throw new Error('Không tìm thấy hồ sơ.');
-    const finalFile=resolveUploadAbsolutePath(dossier.final_signed_pdf_path || dossier.final_pdf_url);
-    if (dossier.status === 'SIGNED_ARCHIVED') {
-      if (finalFile && fs.existsSync(finalFile)) return {filePath:finalFile,fileName:dossier.code+'-signed.pdf'};
-      const error=new Error('Không tìm thấy bản PDF đã ký trên máy chủ. Vui lòng phục hồi từ bản sao lưu.');error.statusCode=404;throw error;
-    }
-    const code = dossier?.code || overrideData.code || 'CGCN-2026-0001';
-    const currentVer = Number(dossier?.current_version || overrideData.version || 1);
-
     const requestedCheck = `${overrideData.templateId || ''} ${overrideData.templateCode || ''} ${overrideData.templateTitle || ''} ${overrideData.formTarget || ''}`.toLowerCase();
     let isMau2a = false;
     if (/(?:^|[^a-z0-9])1[a-d](?=$|[^a-z0-9])/.test(requestedCheck) || requestedCheck.includes('tờ trình') || requestedCheck.includes('to trinh')) {
@@ -1326,6 +1895,51 @@ export const dossierService = {
     }
 
     const selectedTemplate = pairedTemplate(dossier, isMau2a ? '2' : '1');
+    const slotKey = isMau2a ? '2a' : '1a';
+
+    if (dossier.status === 'SIGNED_ARCHIVED') {
+      const finalMap = (dossier.form_data || dossier.formData || {})._finalSignedFiles;
+      const slotUrl = finalMap?.[slotKey]?.url || null;
+      const slotFile = slotUrl ? resolveUploadAbsolutePath(slotUrl) : null;
+      if (slotFile && fs.existsSync(slotFile)) {
+        return {
+          filePath: slotFile,
+          fileName: `${dossier.code}-Mau-${selectedTemplate.key}-signed.pdf`,
+          temporary: false,
+        };
+      }
+      const finalFile = resolveUploadAbsolutePath(dossier.final_signed_pdf_path || dossier.final_pdf_url);
+      if (finalFile && fs.existsSync(finalFile)) {
+        return { filePath: finalFile, fileName: dossier.code + '-signed.pdf', temporary: false };
+      }
+      const error = new Error('Không tìm thấy bản PDF đã ký trên máy chủ. Vui lòng phục hồi từ bản sao lưu.');
+      error.statusCode = 404;
+      throw error;
+    }
+    const code = dossier?.code || overrideData.code || 'CGCN-2026-0001';
+    const currentVer = Number(dossier?.current_version || overrideData.version || 1);
+    const activeRevision = resolveActiveRevisionSlot(dossier, slotKey);
+    if (activeRevision) {
+      let resolvedPdfAbs = activeRevision.pdfAbs;
+      let resolvedPdfUrl = activeRevision.pdfUrl;
+      if (!resolvedPdfAbs && activeRevision.docxUrl) {
+        const converted = await convertUploadedDocxToPdf(activeRevision.docxUrl);
+        if (converted) {
+          resolvedPdfAbs = converted.pdfAbs;
+          resolvedPdfUrl = converted.pdfUrl;
+        }
+      }
+      if (resolvedPdfAbs && fs.existsSync(resolvedPdfAbs)) {
+        return {
+          filePath: resolvedPdfAbs,
+          fileUrl: resolvedPdfUrl,
+          temporary: false,
+          fileName: code + '-' + selectedTemplate.key + '-v' + currentVer + '.pdf',
+          filename: path.basename(resolvedPdfAbs),
+        };
+      }
+    }
+
     const baseForm = dossier?.form_data || dossier?.formData || {};
     const specificForm = isMau2a
       ? (dossier?.form_data_2a || dossier?.formData2a || {})
@@ -1384,8 +1998,9 @@ export const dossierService = {
 };
 
 // Enforce the existing workflow and serialize persistence for each dossier.
-const actionTargets={returnForRevision:'RETURNED_FOR_REVISION',resubmit1a:'SUBMITTED',resubmit2a:'SUBMITTED',resubmitDossier:'SUBMITTED',approveApplication:'VALIDATED',uploadFacultySignature:'PENDING_SIGNED_REVIEW',submitToRector:'WAITING_RECTOR_SIGNATURE',completeDossier:'SIGNED_ARCHIVED'};
-for(const name of [...Object.keys(actionTargets),'updateFields','rollbackVersion']){
+const actionTargets={returnForRevision:'RETURNED_FOR_REVISION',resubmit1a:'SUBMITTED',resubmit2a:'SUBMITTED',resubmitDossier:'SUBMITTED',resubmitWithFiles:'SUBMITTED',approveApplication:'VALIDATED',uploadFacultySignature:'PENDING_SIGNED_REVIEW',submitToRector:'WAITING_RECTOR_SIGNATURE',completeDossier:'SIGNED_ARCHIVED'};
+const strictTransitionActions = new Set(['resubmit1a', 'resubmit2a', 'resubmitDossier', 'resubmitWithFiles', 'approveApplication', 'uploadFacultySignature', 'submitToRector']);
+for(const name of [...Object.keys(actionTargets),'updateFields','rollbackVersion','saveDraftUpdate']){
   const action=dossierService[name];
   dossierService[name]=async function(id,...args){return withDossierLock(id,async()=>{
     const dossier=await dossierRepository.findById(id);
@@ -1396,7 +2011,7 @@ for(const name of [...Object.keys(actionTargets),'updateFields','rollbackVersion
       if(name==='completeDossier')return dossier;
       const error=new Error('Hồ sơ đã ký và lưu trữ đã được khóa.');error.statusCode=409;throw error;
     }
-    if(target&&target!==dossier.status)assertWorkflowTransition(dossier.status,target,actor?.role||'USER');
+    if(target && (target!==dossier.status || strictTransitionActions.has(name)))assertWorkflowTransition(dossier.status,target,actor?.role||'USER');
     return action.call(this,id,...args);
   });};
 }

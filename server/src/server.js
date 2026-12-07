@@ -15,6 +15,8 @@ try {
   await initDb();
   const app=createApp();
   server=app.listen(config.port,'0.0.0.0',()=>console.log('CTUMP DocuGov: http://localhost:'+config.port));
+  server.requestTimeout = 30 * 60 * 1000;
+  server.headersTimeout = 31 * 60 * 1000;
   stopWorker=startMailWorker();
   server.on('error',async error=>{console.error(error.message);await shutdown();process.exitCode=1;});
   process.once('SIGINT',()=>shutdown().then(()=>process.exit(0)));

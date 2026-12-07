@@ -15,10 +15,10 @@ export function sanitizeStringValue(val) {
     .normalize('NFC')
     // Chuẩn hóa ký tự xuống dòng
     .replace(/\r\n?/g, '\n')
-    // Loại bỏ khối script/style và toàn bộ thẻ HTML rác
+    // Loại bỏ khối script/style và các thẻ HTML thực sự (giữ nguyên biểu thức toán/y khoa như p < 0.05)
     .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
     .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
-    .replace(/<[^>]*>/g, '')
+    .replace(/<\/?[a-zA-Z!/?][^>]*>/g, '')
     // Loại bỏ thẻ biến chưa render {{...}} hoặc {...}
     .replace(/\{\{[^{}]*\}\}/g, '')
     .replace(/\{[a-zA-Z0-9_.]+\}/g, '')
@@ -36,7 +36,13 @@ export function sanitizeStringValue(val) {
 /**
  * Đệ quy làm sạch toàn bộ payload JSON từ Web Form trước khi lưu Database và bơm vào Word/PDF
  */
-export function sanitizeFormPayload(payload) {
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_SANITIZE_DEPTH = 12;
+
+export function sanitizeFormPayload(payload, depth = 0) {
+  if (depth > MAX_SANITIZE_DEPTH) {
+    return '';
+  }
   if (payload === null || payload === undefined) {
     return {};
   }
@@ -58,7 +64,7 @@ export function sanitizeFormPayload(payload) {
       .map((item) => {
         if (item === null || item === undefined) return '';
         if (typeof item === 'string') return sanitizeStringValue(item);
-        if (typeof item === 'object') return sanitizeFormPayload(item);
+        if (typeof item === 'object') return sanitizeFormPayload(item, depth + 1);
         return item;
       })
       .filter((item) => {
@@ -73,6 +79,7 @@ export function sanitizeFormPayload(payload) {
   if (typeof payload === 'object') {
     const sanitized = {};
     for (const [key, value] of Object.entries(payload)) {
+      if (FORBIDDEN_KEYS.has(key)) continue;
       if (value === null || value === undefined) {
         sanitized[key] = '';
       } else if (typeof value === 'string') {
@@ -82,7 +89,7 @@ export function sanitizeFormPayload(payload) {
       } else if (typeof value === 'boolean') {
         sanitized[key] = value;
       } else if (Array.isArray(value) || typeof value === 'object') {
-        sanitized[key] = sanitizeFormPayload(value);
+        sanitized[key] = sanitizeFormPayload(value, depth + 1);
       } else {
         sanitized[key] = '';
       }

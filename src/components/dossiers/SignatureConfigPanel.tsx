@@ -7,12 +7,14 @@ import {
   Building2,
   UserCheck,
   ChevronDown,
+  ChevronUp,
   Edit3,
   X,
   RotateCcw,
   List,
 } from 'lucide-react';
 import { Dossier, SignatureConfig } from '../../types';
+import { useToast } from '../../contexts/ToastContext';
 
 interface SignatureConfigPanelProps {
   dossier: Dossier;
@@ -55,6 +57,9 @@ export const SignatureConfigPanel: React.FC<SignatureConfigPanelProps> = ({
   const [departments, setDepartments] = useState<string[]>(
     currentConfig.departments || ['Phòng KH&CN', 'Phòng TCKT']
   );
+  const [departmentSigners, setDepartmentSigners] = useState<Record<string, string>>(
+    currentConfig.departmentSigners || {}
+  );
   const [rectorRole, setRectorRole] = useState<string>(currentConfig.rectorRole || 'HIỆU TRƯỞNG');
   const [rectorSignerName, setRectorSignerName] = useState<string>(currentConfig.rectorSignerName || '');
   const [recipients, setRecipients] = useState<string[]>(
@@ -76,17 +81,27 @@ export const SignatureConfigPanel: React.FC<SignatureConfigPanelProps> = ({
   const [isTextareaMode, setIsTextareaMode] = useState<boolean>(false);
   const [rawRecipientsText, setRawRecipientsText] = useState<string>('');
 
+  const { showToast } = useToast();
+  const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [isSaved, setIsSaved] = useState<boolean>(false);
+  const lastSyncedConfigKeyRef = useRef<string>(
+    `${dossier.id}::${JSON.stringify(dossier.signature_config || dossier.signatureConfig || null)}`
+  );
 
   useEffect(() => {
-    if (dossier.signature_config || dossier.signatureConfig) {
-      const cfg = dossier.signature_config || dossier.signatureConfig!;
+    const cfg = dossier.signature_config || dossier.signatureConfig || null;
+    const nextKey = `${dossier.id}::${JSON.stringify(cfg)}`;
+    if (nextKey === lastSyncedConfigKeyRef.current) return;
+    lastSyncedConfigKeyRef.current = nextKey;
+
+    if (cfg) {
       setDepartments(cfg.departments || ['Phòng KH&CN', 'Phòng TCKT']);
+      setDepartmentSigners(cfg.departmentSigners || {});
       setRectorRole(cfg.rectorRole || 'HIỆU TRƯỞNG');
       setRectorSignerName(cfg.rectorSignerName || '');
       if (cfg.recipients) setRecipients(cfg.recipients);
     }
-  }, [dossier]);
+  }, [dossier.id, dossier.signature_config, dossier.signatureConfig]);
 
   // Click outside to close department dropdown
   useEffect(() => {
@@ -145,9 +160,23 @@ export const SignatureConfigPanel: React.FC<SignatureConfigPanelProps> = ({
   const handleRemoveDepartment = (deptName: string) => {
     if (readOnly) return;
     setDepartments((prev) => prev.filter((d) => d !== deptName));
+    setDepartmentSigners((prev) => {
+      const next = { ...prev };
+      delete next[deptName];
+      return next;
+    });
     if (deptName === 'Phòng TCKT') {
       setRecipients((prev) => prev.filter((r) => !r.toUpperCase().includes('TCKT')));
     }
+    setIsSaved(false);
+  };
+
+  const handleDepartmentSignerChange = (deptName: string, signerName: string) => {
+    if (readOnly) return;
+    setDepartmentSigners((prev) => ({
+      ...prev,
+      [deptName]: signerName,
+    }));
     setIsSaved(false);
   };
 
@@ -204,31 +233,56 @@ export const SignatureConfigPanel: React.FC<SignatureConfigPanelProps> = ({
   };
 
   const handleSave = async () => {
+    const cleanedDepartmentSigners: Record<string, string> = {};
+    for (const dept of departments) {
+      const signer = (departmentSigners[dept] || '').trim();
+      if (signer) cleanedDepartmentSigners[dept] = signer;
+    }
     const config: SignatureConfig = {
       departments,
+      departmentSigners: cleanedDepartmentSigners,
       rectorRole,
       rectorSignerName: rectorSignerName.trim(),
       recipients: recipients.filter((r) => r.trim() !== ''),
       unitRecipient: dossier.department_name || dossier.createdBy?.department || 'Khoa Y',
     };
-    try { await onSaveConfig(config); setIsSaved(true); }
-    catch(error:any){setIsSaved(false);window.alert(error.message || 'Không lưu được cấu hình.');}
+    try {
+      await onSaveConfig(config);
+      setIsSaved(true);
+      showToast('Đã lưu cấu hình thành phần ký & Nơi nhận.');
+    } catch (error: any) {
+      setIsSaved(false);
+      showToast(error.message || 'Không lưu được cấu hình.', 'error');
+    }
     setTimeout(() => setIsSaved(false), 3000);
   };
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-2xs p-4 sm:p-5 space-y-3.5">
-      {/* Header gọn gàng của Card duy nhất */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b border-slate-100">
-        <div className="flex items-center gap-2">
-          <Settings2 className="w-4 h-4 text-blue-600" />
-          <h2 className="text-xs sm:text-sm font-bold text-slate-900">
-            Tùy chỉnh thành phần ký &amp; Nơi nhận (Admin)
-          </h2>
-          <span className="text-[11px] text-slate-400 font-normal hidden sm:inline">
-            • Chuẩn Nghị định 30
-          </span>
-        </div>
+    <div className="bg-white rounded-lg border border-slate-200 shadow-2xs p-4 space-y-3">
+      {/* Header gọn gàng có thể thu gọn / mở rộng */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => setIsExpanded((v) => !v)}
+          className="flex items-center gap-2 text-left cursor-pointer group"
+        >
+          <Settings2 className="w-4 h-4 text-[#0F4C81] shrink-0" />
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-xs sm:text-sm font-bold text-slate-900 group-hover:text-[#0F4C81] transition-colors">
+                Tùy chỉnh thành phần ký &amp; Nơi nhận
+              </h2>
+              <span className="text-[11px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                {departments.length} phòng ban ký
+              </span>
+            </div>
+            {!isExpanded && (
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Phòng ban: <strong className="text-slate-700">{departments.join(', ') || 'Chưa chọn'}</strong> • BGH: <strong className="text-slate-700">{rectorRole}</strong>
+              </p>
+            )}
+          </div>
+        </button>
 
         <div className="flex items-center gap-2">
           {isSaved && (
@@ -238,52 +292,75 @@ export const SignatureConfigPanel: React.FC<SignatureConfigPanelProps> = ({
             </span>
           )}
 
-          {!readOnly && (
+          {isExpanded && !readOnly && (
             <button
               type="button"
               onClick={handleSave}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-lg shadow-2xs transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0F4C81] hover:bg-[#0B3A63] rounded-md shadow-2xs transition-colors cursor-pointer"
             >
               <Check className="w-3.5 h-3.5" />
               <span>Lưu cấu hình</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setIsExpanded((v) => !v)}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-md transition-colors cursor-pointer"
+          >
+            <span>{isExpanded ? 'Thu gọn' : 'Tùy chỉnh'}</span>
+            {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
         </div>
       </div>
 
-      {/* Dàn trang theo các hàng ngang (Horizontal Layout) trong 1 Card duy nhất */}
-      <div className="divide-y divide-slate-100 space-y-3 pt-0.5">
+      {/* Nội dung mở rộng */}
+      {isExpanded && (
+      <div className="divide-y divide-slate-100 space-y-3 pt-2.5 border-t border-slate-100">
         {/* =====================================================================
-            HÀNG 1: PHÒNG BAN KÝ (BẢNG 1) - MULTI-SELECT DROPDOWN + TAGS
+            HÀNG 1: PHÒNG BAN KÝ (BẢNG 1) - TỪNG PHÒNG BAN KÈM Ô HỌ TÊN NGƯỜI KÝ
         ===================================================================== */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 pt-2.5 first:pt-0">
-          <div className="sm:w-36 shrink-0 flex items-center gap-1.5 text-xs font-bold text-slate-800">
-            <Building2 className="w-3.5 h-3.5 text-blue-600" />
+        <div className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4 pt-2.5 first:pt-0">
+          <div className="sm:w-36 shrink-0 flex items-center gap-1.5 text-xs font-bold text-slate-800 sm:pt-1.5">
+            <Building2 className="w-3.5 h-3.5 text-[#0F4C81]" />
             <span>Phòng ban ký:</span>
           </div>
 
-          <div className="flex-1 flex flex-wrap items-center gap-1.5">
-            {departments.map((dept) => (
-              <span
-                key={dept}
-                className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-md bg-blue-50 text-blue-800 border border-blue-200 shadow-2xs"
-              >
-                <span>{dept}</span>
-                {!readOnly && (
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveDepartment(dept)}
-                    className="hover:text-rose-600 text-blue-400 p-0.5 rounded hover:bg-blue-100 transition-colors cursor-pointer"
-                    title={`Xóa ${dept}`}
+          <div className="flex-1 space-y-2">
+            {departments.length > 0 ? (
+              <div className="space-y-2">
+                {departments.map((dept) => (
+                  <div
+                    key={dept}
+                    className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
                   >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </span>
-            ))}
+                    <div className="inline-flex items-center justify-between gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-50 text-slate-800 border border-slate-300 sm:w-64 shrink-0">
+                      <span className="truncate">{dept}</span>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDepartment(dept)}
+                          className="hover:text-rose-600 text-slate-400 p-0.5 rounded hover:bg-slate-200/70 transition-colors cursor-pointer shrink-0"
+                          title={`Xóa ${dept}`}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
 
-            {departments.length === 0 && (
-              <span className="text-xs text-slate-400 italic">
+                    <input
+                      type="text"
+                      value={departmentSigners[dept] || ''}
+                      onChange={(e) => handleDepartmentSignerChange(dept, e.target.value)}
+                      disabled={readOnly}
+                      placeholder={`Họ tên người ký ${dept} (tùy chọn, vd: TS. Nguyễn Văn A)...`}
+                      className="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0F4C81] focus:border-[#0F4C81] text-slate-900 placeholder:text-slate-400"
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="block text-xs text-slate-400 italic py-1">
                 (Chưa chọn phòng ban nào)
               </span>
             )}
@@ -294,11 +371,11 @@ export const SignatureConfigPanel: React.FC<SignatureConfigPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsDeptDropdownOpen(!isDeptDropdownOpen)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-blue-700 bg-white hover:bg-blue-50 border border-blue-300 rounded-md transition-colors cursor-pointer shadow-2xs"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-[#0F4C81] bg-white hover:bg-slate-50 border border-[#0F4C81]/40 rounded-lg transition-colors cursor-pointer shadow-2xs"
                 >
                   <Plus className="w-3 h-3" />
                   <span>Chọn phòng ban</span>
-                  <ChevronDown className="w-3 h-3 text-blue-500" />
+                  <ChevronDown className="w-3 h-3 text-[#0F4C81]" />
                 </button>
 
                 {isDeptDropdownOpen && (
@@ -384,6 +461,12 @@ export const SignatureConfigPanel: React.FC<SignatureConfigPanelProps> = ({
               <option value="KT. HIỆU TRƯỞNG / PHÓ HIỆU TRƯỞNG">
                 KT. HIỆU TRƯỞNG / PHÓ HIỆU TRƯỞNG
               </option>
+              <option value="TL. HIỆU TRƯỞNG / TRƯỞNG PHÒNG KH&CN">
+                TL. HIỆU TRƯỞNG / TRƯỞNG PHÒNG KH&amp;CN
+              </option>
+              <option value="TUQ. HIỆU TRƯỞNG / TRƯỞNG ĐƠN VỊ">
+                TUQ. HIỆU TRƯỞNG / TRƯỞNG ĐƠN VỊ
+              </option>
             </select>
 
             {/* Ô nhập họ tên người ký BGH ngay bên phải */}
@@ -428,15 +511,16 @@ export const SignatureConfigPanel: React.FC<SignatureConfigPanelProps> = ({
               <button
                 type="button"
                 onClick={handleOpenRecipientsModal}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold text-[#0F4C81] bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md transition-colors cursor-pointer shrink-0"
               >
-                <Edit3 className="w-3 h-3 text-blue-600" />
+                <Edit3 className="w-3 h-3 text-[#0F4C81]" />
                 <span>Sửa nơi nhận</span>
               </button>
             )}
           </div>
         </div>
       </div>
+      )}
 
       {/* =====================================================================
           MODAL CHỈNH SỬA CHI TIẾT DANH SÁCH NƠI NHẬN

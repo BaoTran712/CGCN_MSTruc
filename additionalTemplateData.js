@@ -14,6 +14,11 @@ export function additionalTemplateData(prepared, raw, key, signatureConfig) {
     `phong_ban_ky_${index+1}`,
     index === defaults.length-1 ? departments.slice(index).join('\n\n\n') : departments[index] || '',
   ]));
+  const deptSigners = config.departmentSigners || {};
+  const signerSlots = Object.fromEntries(defaults.map((_, index) => {
+    const deptName = index === defaults.length - 1 ? departments[index] : departments[index];
+    return [`nguoi_ky_phong_ban_${index + 1}`, deptName ? String(deptSigners[deptName] || '').trim() : ''];
+  }));
   const recipients = config.recipients || [
     prepared.noi_nhan_don_vi || prepared.ten_don_vi || '',
     'VP; TCKT',
@@ -23,9 +28,12 @@ export function additionalTemplateData(prepared, raw, key, signatureConfig) {
   return {
     ...prepared,
     ...signatureSlots,
+    ...signerSlots,
+    don_vi_chu_quan: raw.don_vi_chu_quan || prepared.don_vi_chu_quan || prepared.don_vi_uppercase || '',
+    truong_don_vi_nhan: raw.receiver_manager || raw.truong_don_vi_nhan || prepared.truong_don_vi_nhan || '',
     chuc_danh_nguoi_trinh: raw.signer_title || 'Trưởng bộ môn/đơn vị',
     chuc_danh_bgh: config.rectorRole || prepared.chuc_danh_bgh || 'HIỆU TRƯỞNG',
-    nguoi_ky_bgh: config.rectorSignerName || '',
+    nguoi_ky_bgh: config.rectorSignerName || prepared.nguoi_ky_bgh || '',
     noi_nhan_bo_sung: Array.isArray(recipients) ? recipients.map(item => String(item).trim()).filter(Boolean).map(item => item.startsWith('-') ? item : `- ${item}`).join('\n') : String(recipients),
     completion_date: raw.completion_date || prepared.thoi_gian || '',
     acceptance_date: raw.acceptance_date || '',

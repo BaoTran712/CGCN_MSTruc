@@ -1,5 +1,5 @@
 import { query, execute, transaction } from '../utils/db.js';
-
+import { config } from '../utils/config.js';
 import { sanitizeFormPayload } from '../utils/sanitizer.js';
 
 export const dossierRepository = {
@@ -34,6 +34,84 @@ export const dossierRepository = {
       }
       return Array.from(uniqueMap.values());
     } catch (error) { throw error; }
+  },
+
+  // Lọc quyền sở hữu, tìm kiếm và phân trang trực tiếp tại SQL (ISO/IEC 25010 Performance Efficiency)
+  async findAccessible({
+    user,
+    isInstitutionalStaff = false,
+    status = null,
+    search = null,
+    page = null,
+    limit = null,
+  } = {}) {
+    const conditions = [];
+    const params = [];
+
+    if (!isInstitutionalStaff) {
+      const isDeptHead = String(user?.role || '').trim().toUpperCase() === 'DEPT_HEAD';
+      const userDept = String(user?.department || '').trim();
+      if (isDeptHead && userDept) {
+        conditions.push(
+          '(d.user_id = ? OR LOWER(d.applicant_email) = LOWER(?) OR (d.department_name IS NOT NULL AND LOWER(TRIM(d.department_name)) = LOWER(TRIM(?))))'
+        );
+        params.push(user?.id || '', user?.email || '', userDept);
+      } else {
+        conditions.push('(d.user_id = ? OR LOWER(d.applicant_email) = LOWER(?))');
+        params.push(user?.id || '', user?.email || '');
+      }
+    }
+    if (status) {
+      conditions.push('d.status = ?');
+      params.push(String(status).trim().toUpperCase());
+    }
+    if (search && String(search).trim()) {
+      const like = `%${String(search).trim()}%`;
+      conditions.push('(d.code LIKE ? OR d.title LIKE ? OR d.ten_de_tai LIKE ? OR d.department_name LIKE ?)');
+      params.push(like, like, like, like);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const baseSelect = `
+      SELECT
+        d.*,
+        u.name as creator_name,
+        u.email as creator_email,
+        u.title as creator_title,
+        u.department as creator_department,
+        t.title as templateTitle,
+        t.code as templateCode
+      FROM dossiers d
+      LEFT JOIN users u ON d.user_id = u.id
+      LEFT JOIN document_templates t ON d.template_id = t.id
+      ${whereClause}
+      ORDER BY d.created_at DESC
+    `;
+
+    const isPaginated = page !== null || limit !== null;
+    if (!isPaginated) {
+      const rows = await query(baseSelect, params);
+      return (rows || []).map(formatDossierRow);
+    }
+
+    const safeLimit = Math.min(200, Math.max(1, Number(limit) || 20));
+    const safePage = Math.max(1, Number(page) || 1);
+    const offset = (safePage - 1) * safeLimit;
+
+    const [countRows, dataRows] = await Promise.all([
+      query(`SELECT COUNT(*) AS total FROM dossiers d ${whereClause}`, params),
+      query(`${baseSelect} LIMIT ${safeLimit} OFFSET ${offset}`, params),
+    ]);
+    const total = Number(countRows?.[0]?.total || 0);
+    return {
+      items: (dataRows || []).map(formatDossierRow),
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+      },
+    };
   },
 
   // Lấy hồ sơ theo ID hoặc Mã định danh
@@ -263,6 +341,7 @@ export const dossierRepository = {
       'evidence_files',
       'final_signed_pdf_path',
       'final_pdf_url',
+      'sao_y_pdf_url',
       'revision_note',
       'review_notes',
       'timeline_logs',
@@ -275,6 +354,19 @@ export const dossierRepository = {
       'bgh_signed',
       'bgh_signed_at',
       'drive_folder_url',
+      'organ_id',
+      'file_catalog_id',
+      'file_code',
+      'retention_period',
+      'security_level',
+      'priority_level',
+      'page_amount',
+      'language_code',
+      'autograph_note',
+      'signature_mode',
+      'signature_verified',
+      'archive_sha256',
+      'archived_package_path',
       'submitted_at',
       'reviewed_at',
       'faculty_signed_at',
@@ -527,6 +619,8 @@ function formatDossierRow(row) {
     final_signed_pdf_path: finalSignedPdfPath,
     finalSignedPdfPath,
     final_pdf_url: finalSignedPdfPath,
+    sao_y_pdf_url: row.sao_y_pdf_url || null,
+    saoYPdfUrl: row.sao_y_pdf_url || null,
     revision_note: revisionNote,
     revisionNote,
     review_notes: revisionNote,
@@ -540,6 +634,32 @@ function formatDossierRow(row) {
     khtc_signed: Boolean(row.khtc_signed),
     bgh_signed: Boolean(row.bgh_signed),
     drive_folder_url: row.drive_folder_url,
+    organ_id: row.organ_id || 'CTUMP',
+    organId: row.organ_id || 'CTUMP',
+    file_catalog_id: row.file_catalog_id || null,
+    fileCatalogId: row.file_catalog_id || null,
+    file_code: row.file_code || null,
+    fileCode: row.file_code || null,
+    retention_period: row.retention_period || '10 năm',
+    retentionPeriod: row.retention_period || '10 năm',
+    security_level: row.security_level || 'THUONG',
+    securityLevel: row.security_level || 'THUONG',
+    priority_level: row.priority_level || 'THUONG',
+    priorityLevel: row.priority_level || 'THUONG',
+    page_amount: Number(row.page_amount || 0),
+    pageAmount: Number(row.page_amount || 0),
+    language_code: row.language_code || 'VN',
+    languageCode: row.language_code || 'VN',
+    autograph_note: row.autograph_note || null,
+    autographNote: row.autograph_note || null,
+    signature_mode: row.signature_mode || null,
+    signatureMode: row.signature_mode || null,
+    signature_verified: Boolean(row.signature_verified),
+    signatureVerified: Boolean(row.signature_verified),
+    archive_sha256: row.archive_sha256 || null,
+    archiveSha256: row.archive_sha256 || null,
+    archived_package_path: row.archived_package_path || null,
+    archivedPackagePath: row.archived_package_path || null,
     submitted_at: row.submitted_at
       ? new Date(row.submitted_at).toISOString()
       : row.created_at
@@ -567,8 +687,8 @@ function formatDossierRow(row) {
       title: row.creator_title || 'Giảng viên',
     },
     assignedManager: {
-      name: 'Bảo Trân (Phòng KH&CN)',
-      email: 'tranthibaotran.2k@gmail.com',
+      name: 'Phòng KH&CN',
+      email: config.smtp.adminNotificationEmail || 'khcn@ctump.edu.vn',
       department: 'Phòng Khoa học Công nghệ & HTQT',
     },
   };

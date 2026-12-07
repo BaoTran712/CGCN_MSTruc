@@ -6,6 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+server/.env*
+!server/.env.example
 backups/
 .local/
-server/uploads/bundle-assets/
+server/uploads/
+server/ctump_docugov_backup.sql
+*.backup.sql

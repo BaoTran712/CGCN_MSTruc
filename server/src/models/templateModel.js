@@ -11,6 +11,7 @@ export class TemplateModel {
     version = '1.0',
     fileName = 'template.docx',
     fields = [],
+    bundleFiles = [],
     active = true,
     createdAt = null,
     updatedAt = null,
@@ -23,6 +24,7 @@ export class TemplateModel {
     this.version = version;
     this.fileName = fileName;
     this.fields = fields;
+    this.bundleFiles = bundleFiles;
     this.active = active;
     this.createdAt = createdAt;
     this.updatedAt = updatedAt;
@@ -31,11 +33,22 @@ export class TemplateModel {
   static fromRow(row) {
     if (!row) return null;
     let fields = [];
+    let bundleFiles = [];
     if (row.fields_config) {
       try {
-        fields = typeof row.fields_config === 'string' ? JSON.parse(row.fields_config) : row.fields_config;
+        const parsed =
+          typeof row.fields_config === 'string'
+            ? JSON.parse(row.fields_config)
+            : row.fields_config;
+        if (Array.isArray(parsed)) {
+          fields = parsed;
+        } else if (parsed && typeof parsed === 'object') {
+          fields = Array.isArray(parsed.fields) ? parsed.fields : [];
+          bundleFiles = Array.isArray(parsed.bundleFiles) ? parsed.bundleFiles : [];
+        }
       } catch {
         fields = [];
+        bundleFiles = [];
       }
     }
 
@@ -48,6 +61,7 @@ export class TemplateModel {
       version: row.version,
       fileName: row.file_name,
       fields,
+      bundleFiles,
       active: Boolean(row.is_active),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -64,6 +78,7 @@ export class TemplateModel {
       version: this.version,
       fileName: this.fileName,
       fields: this.fields,
+      bundleFiles: this.bundleFiles,
       active: this.active,
     };
   }

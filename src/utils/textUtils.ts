@@ -33,6 +33,18 @@ export function normalizeNFC<T>(input: T): T {
 }
 
 /**
+ * Loại bỏ tiền tố lặp "nghiên cứu" / "đề tài nghiên cứu" khi ghép sau cụm "đề tài nghiên cứu".
+ * VD: "nghiên cứu abc" -> "abc"; "Đề tài nghiên cứu: Ứng dụng AI" -> "Ứng dụng AI".
+ */
+export function stripDuplicateResearchPrefix(input?: string | null): string {
+  const normalized = normalizeNFC(String(input ?? '')).trim();
+  if (!normalized) return '';
+  return normalized
+    .replace(/^(?:(?:đề\s+tài\s+)?nghiên\s+cứu(?:\s*[:–-]\s*|\s+|$))+/gi, '')
+    .trim();
+}
+
+/**
  * Format an ISO date string or timestamp to Vietnamese standard date (dd/mm/yyyy)
  */
 export function formatDateVN(dateInput?: string | Date | null): string {

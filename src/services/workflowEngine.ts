@@ -64,28 +64,28 @@ export function normalizeStatus(status: string): DossierStatus {
 }
 
 const ALLOWED_TRANSITIONS: Record<string, { target: DossierStatus; allowedRoles: UserRole[] }[]> = {
-  DRAFT: [{ target: 'SUBMITTED', allowedRoles: ['USER', 'ADMIN', 'employee', 'admin'] }],
+  DRAFT: [{ target: 'SUBMITTED', allowedRoles: ['USER', 'DEPT_HEAD', 'ADMIN', 'employee', 'admin'] }],
   SUBMITTED: [
-    { target: 'VALIDATED', allowedRoles: ['ADMIN', 'admin'] },
-    { target: 'RETURNED_FOR_REVISION', allowedRoles: ['ADMIN', 'admin'] },
+    { target: 'VALIDATED', allowedRoles: ['KHCN_REVIEWER', 'ADMIN', 'admin'] },
+    { target: 'RETURNED_FOR_REVISION', allowedRoles: ['KHCN_REVIEWER', 'ADMIN', 'admin'] },
   ],
   RETURNED_FOR_REVISION: [
-    { target: 'SUBMITTED', allowedRoles: ['USER', 'ADMIN', 'employee', 'admin'] },
+    { target: 'SUBMITTED', allowedRoles: ['USER', 'DEPT_HEAD', 'ADMIN', 'employee', 'admin'] },
   ],
   VALIDATED: [
-    { target: 'PENDING_SIGNED_REVIEW', allowedRoles: ['USER', 'ADMIN', 'employee', 'admin'] },
-    { target: 'RETURNED_FOR_REVISION', allowedRoles: ['ADMIN', 'admin'] },
+    { target: 'PENDING_SIGNED_REVIEW', allowedRoles: ['USER', 'DEPT_HEAD', 'ADMIN', 'employee', 'admin'] },
+    { target: 'RETURNED_FOR_REVISION', allowedRoles: ['KHCN_REVIEWER', 'ADMIN', 'admin'] },
   ],
   PENDING_SIGNED_REVIEW: [
-    { target: 'WAITING_RECTOR_SIGNATURE', allowedRoles: ['ADMIN', 'admin'] },
-    { target: 'SIGNED_ARCHIVED', allowedRoles: ['ADMIN', 'admin'] },
-    { target: 'VALIDATED', allowedRoles: ['ADMIN', 'admin'] },
-    { target: 'RETURNED_FOR_REVISION', allowedRoles: ['ADMIN', 'admin'] },
+    { target: 'WAITING_RECTOR_SIGNATURE', allowedRoles: ['KHCN_REVIEWER', 'ADMIN', 'admin'] },
+    { target: 'SIGNED_ARCHIVED', allowedRoles: ['CLERK', 'RECTOR', 'ADMIN', 'admin'] },
+    { target: 'VALIDATED', allowedRoles: ['KHCN_REVIEWER', 'ADMIN', 'admin'] },
+    { target: 'RETURNED_FOR_REVISION', allowedRoles: ['KHCN_REVIEWER', 'ADMIN', 'admin'] },
   ],
   WAITING_RECTOR_SIGNATURE: [
-    { target: 'SIGNED_ARCHIVED', allowedRoles: ['ADMIN', 'admin'] },
-    { target: 'PENDING_SIGNED_REVIEW', allowedRoles: ['ADMIN', 'admin'] },
-    { target: 'RETURNED_FOR_REVISION', allowedRoles: ['ADMIN', 'admin'] },
+    { target: 'SIGNED_ARCHIVED', allowedRoles: ['CLERK', 'RECTOR', 'ADMIN', 'admin'] },
+    { target: 'PENDING_SIGNED_REVIEW', allowedRoles: ['KHCN_REVIEWER', 'CLERK', 'ADMIN', 'admin'] },
+    { target: 'RETURNED_FOR_REVISION', allowedRoles: ['KHCN_REVIEWER', 'RECTOR', 'ADMIN', 'admin'] },
   ],
   SIGNED_ARCHIVED: [],
   CANCELLED: [],
@@ -98,11 +98,14 @@ export function canTransition(
 ): boolean {
   const current = normalizeStatus(fromStatus);
   const target = normalizeStatus(toStatus);
+  const normalizedRole = String(role || '').trim().toUpperCase() as UserRole;
   const rules = ALLOWED_TRANSITIONS[current] || [];
   return rules.some(
     (rule) =>
       (rule.target === target || normalizeStatus(rule.target) === target) &&
-      (rule.allowedRoles.includes(role) || role === 'ADMIN' || role === 'admin')
+      (rule.allowedRoles.includes(normalizedRole) ||
+        rule.allowedRoles.includes(role) ||
+        normalizedRole === 'ADMIN')
   );
 }
 

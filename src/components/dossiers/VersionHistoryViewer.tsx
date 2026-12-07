@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { History, FileText, User, Calendar, Check, Eye } from 'lucide-react';
+import { History } from 'lucide-react';
 import { DossierVersion } from '../../types';
 
 interface VersionHistoryViewerProps {
@@ -65,16 +65,16 @@ export const VersionHistoryViewer: React.FC<VersionHistoryViewerProps> = ({ vers
 
       {/* Detail inspect of selected version snapshot */}
       <div className="lg:col-span-2 space-y-4">
-        <div className="flex items-center justify-between p-3.5 bg-slate-900 text-white rounded-lg">
+        <div className="flex items-center justify-between p-3.5 bg-[#0F4C81] text-white rounded-lg">
           <div>
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">Snapshot Phiên bản v{selectedVersion.versionNumber}</h4>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Chỉnh sửa bởi <strong className="text-white">{selectedVersion.editedByName}</strong> lúc{' '}
+            <h4 className="text-xs font-bold uppercase tracking-wider text-blue-100">Bản lưu Phiên bản v{selectedVersion.versionNumber}</h4>
+            <p className="text-xs text-blue-50 mt-0.5">
+              Cập nhật bởi <strong className="text-white">{selectedVersion.editedByName}</strong> lúc{' '}
               {new Date(selectedVersion.createdAt).toLocaleString('vi-VN')}
             </p>
           </div>
-          <span className="px-2 py-0.5 text-[11px] font-mono bg-slate-800 text-slate-200 rounded-md border border-slate-700">
-            ID: {selectedVersion.id}
+          <span className="px-2 py-0.5 text-[11px] font-mono bg-white/15 text-white rounded-md border border-white/20">
+            v{selectedVersion.versionNumber}
           </span>
         </div>
 
@@ -84,7 +84,9 @@ export const VersionHistoryViewer: React.FC<VersionHistoryViewerProps> = ({ vers
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
-            {Object.entries(selectedVersion.formData || {}).map(([key, val]) => (
+            {Object.entries(selectedVersion.formData || {})
+              .filter(([key]) => !key.startsWith('_'))
+              .map(([key, val]) => (
               <div key={key} className="p-2.5 bg-white rounded-md border border-slate-200">
                 <span className="text-[10.5px] text-slate-400 block font-mono font-medium uppercase">{key}</span>
                 <span className="font-medium text-slate-800 break-words mt-0.5 block">

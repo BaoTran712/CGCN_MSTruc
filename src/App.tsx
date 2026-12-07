@@ -1,32 +1,85 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import {
   ActiveNavTab,
   Application,
   DocumentTemplate,
+  PrivacySummary,
 } from './types';
-import { isAdminUser } from './constants';
+import { isAdminUser, isWorkflowStaffUser, canClericalArchiveUser } from './constants';
+import { isDynamicTemplate } from './constants/templateVariables';
 import { getEffectiveTemplate } from './utils/templateUtils';
 import type { TemplatePair } from './utils/templatePairs';
-import { getApplicationById } from './services/api';
+import { getApplicationById, getMyPrivacySummary, type FinalSignedUploadInput } from './services/api';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ToastProvider, useToast } from './contexts/ToastContext';
 import { DossierProvider, useDossiers } from './contexts/DossierContext';
 import { MainLayout } from './components/layout/MainLayout';
 import { LoadingSpinner } from './components/common/LoadingSpinner';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { TemplateDetailModal } from './components/modals/TemplateDetailModal';
-import {
-  DashboardView,
-  TemplatesView,
-  CreateDossierView,
-  MyDossiersView,
-  ReviewQueueView,
-  ArchivedDossiersView,
-  DossierDetailView,
-  LoginPage,
-} from './pages';
+import { PrivacyPolicyModal } from './components/modals/PrivacyPolicyModal';
+import { FirstLoginSetupModal } from './components/modals/FirstLoginSetupModal';
+import { DashboardView } from './pages/DashboardView';
+import { TemplatesView } from './pages/TemplatesView';
+import { MyDossiersView } from './pages/MyDossiersView';
+import { ReviewQueueView } from './pages/ReviewQueueView';
+import { ArchivedDossiersView } from './pages/ArchivedDossiersView';
+import { LoginPage } from './pages/LoginPage';
+
+const CreateDossierView = React.lazy(() =>
+  import('./pages/CreateDossierView').then((m) => ({ default: m.CreateDossierView }))
+);
+const DynamicDossierFormView = React.lazy(() =>
+  import('./pages/DynamicDossierFormView').then((m) => ({ default: m.DynamicDossierFormView }))
+);
+const DossierDetailView = React.lazy(() =>
+  import('./pages/DossierDetailView').then((m) => ({ default: m.DossierDetailView }))
+);
+const PrivacyCenterView = React.lazy(() =>
+  import('./pages/PrivacyCenterView').then((m) => ({ default: m.PrivacyCenterView }))
+);
+const ClericalRegistryView = React.lazy(() =>
+  import('./pages/ClericalRegistryView').then((m) => ({ default: m.ClericalRegistryView }))
+);
+
+const TAB_TO_HASH: Record<ActiveNavTab, string> = {
+  dashboard: '#/dashboard',
+  templates: '#/templates',
+  create_dossier: '#/create',
+  my_dossiers: '#/my-dossiers',
+  archived_dossiers: '#/archived',
+  pending_approval: '#/review-queue',
+  clerical_registry: '#/clerical',
+  privacy_center: '#/settings',
+};
+
+const HASH_TO_TAB: Record<string, ActiveNavTab> = {
+  dashboard: 'dashboard',
+  templates: 'templates',
+  create: 'create_dossier',
+  'my-dossiers': 'my_dossiers',
+  archived: 'archived_dossiers',
+  'review-queue': 'pending_approval',
+  clerical: 'clerical_registry',
+  settings: 'privacy_center',
+};
+
+function parseRouteHash(hash: string): { tab?: ActiveNavTab; dossierRef?: string } {
+  const clean = String(hash || '').replace(/^#\/?/, '').trim();
+  if (!clean) return {};
+  const dossierMatch = clean.match(/^dossiers\/(.+)$/i);
+  if (dossierMatch) {
+    return { dossierRef: decodeURIComponent(dossierMatch[1]) };
+  }
+  const slug = clean.split('/')[0].toLowerCase();
+  if (HASH_TO_TAB[slug]) {
+    return { tab: HASH_TO_TAB[slug] };
+  }
+  return {};
+}
 
 function AppContent() {
-  const { currentUser, isCheckingSession, login, logout } = useAuth();
+  const { currentUser, isCheckingSession, login, logout, updateUser } = useAuth();
   const { showToast } = useToast();
   const {
     templates,
@@ -49,20 +102,117 @@ function AppContent() {
     updateDossier,
   } = useDossiers();
 
-  const [activeTab, setActiveTab] = useState<ActiveNavTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<ActiveNavTab>(() => parseRouteHash(window.location.hash).tab || 'dashboard');
   const [selectedDossier, setSelectedDossier] = useState<Application | null>(null);
+  const [pendingDossierRef, setPendingDossierRef] = useState<string | null>(
+    () => parseRouteHash(window.location.hash).dossierRef || null
+  );
   const [editingDossier, setEditingDossier] = useState<Application | null>(null);
   const [templateForCreation, setTemplateForCreation] = useState<DocumentTemplate | null>(null);
   const [templateDetailModal, setTemplateDetailModal] = useState<TemplatePair | null>(null);
+  const [privacyGateSummary, setPrivacyGateSummary] = useState<PrivacySummary | null>(null);
+  const [setupSkipped, setSetupSkipped] = useState(false);
 
   const isAdmin = isAdminUser(currentUser);
+  const isStaff = isWorkflowStaffUser(currentUser);
+  const canClerical = isAdmin;
+
+  useEffect(() => {
+    if (!currentUser) {
+      setSetupSkipped(false);
+      return;
+    }
+    try {
+      setSetupSkipped(sessionStorage.getItem(`ctump_setup_skipped:${currentUser.id}`) === '1');
+    } catch {
+      setSetupSkipped(false);
+    }
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setPrivacyGateSummary(null);
+      return;
+    }
+    let active = true;
+    getMyPrivacySummary()
+      .then((summary) => {
+        if (active && !summary.hasRequiredConsents) {
+          setPrivacyGateSummary(summary);
+        }
+      })
+      .catch(() => {
+        // Không chặn giao diện nếu máy chủ đang khởi động
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUser?.id]);
 
   useEffect(() => {
     if (!currentUser) return;
-    if (!isAdmin && activeTab === 'pending_approval') {
+    if (!isStaff && activeTab === 'pending_approval') {
       setActiveTab('my_dossiers');
     }
-  }, [currentUser, isAdmin, activeTab]);
+    if (!canClerical && activeTab === 'clerical_registry') {
+      setActiveTab('my_dossiers');
+    }
+  }, [currentUser, isStaff, canClerical, activeTab]);
+
+  // Đồng bộ URL hash cho Back/Forward trình duyệt và deep-link hồ sơ (#/dossiers/CGCN-...)
+  useEffect(() => {
+    if (!currentUser) return;
+    const handleHashChange = () => {
+      const parsed = parseRouteHash(window.location.hash);
+      if (parsed.dossierRef) {
+        setPendingDossierRef(parsed.dossierRef);
+      } else if (parsed.tab) {
+        setPendingDossierRef(null);
+        setSelectedDossier(null);
+        setEditingDossier(null);
+        setActiveTab(parsed.tab);
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (!currentUser || !pendingDossierRef) return;
+    let active = true;
+    const localMatch = dossiers.find(
+      (d) => d.id === pendingDossierRef || d.code === pendingDossierRef
+    );
+    if (localMatch) {
+      setSelectedDossier(localMatch);
+      setPendingDossierRef(null);
+      return;
+    }
+    getApplicationById(pendingDossierRef)
+      .then((detail) => {
+        if (!active) return;
+        if (detail) {
+          setSelectedDossier(detail);
+        }
+        setPendingDossierRef(null);
+      })
+      .catch(() => {
+        if (active) setPendingDossierRef(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUser, pendingDossierRef, dossiers]);
+
+  useEffect(() => {
+    if (!currentUser || pendingDossierRef) return;
+    const nextHash = selectedDossier
+      ? `#/dossiers/${encodeURIComponent(selectedDossier.code || selectedDossier.id)}`
+      : TAB_TO_HASH[activeTab] || '#/dashboard';
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(null, '', nextHash);
+    }
+  }, [currentUser, activeTab, selectedDossier, pendingDossierRef]);
 
   useEffect(() => {
     if(!selectedDossier?.id)return;
@@ -77,13 +227,29 @@ function AppContent() {
       <LoginPage
         onLoginSuccess={(user) => {
           login(user);
-          const isUserAdmin = isAdminUser(user);
-          setActiveTab(isUserAdmin ? 'pending_approval' : 'my_dossiers');
+          const isUserStaff = isWorkflowStaffUser(user);
+          const isSysAdminOnly = String(user.role || '').toUpperCase() === 'SYSTEM_ADMIN';
+          setActiveTab(
+            isSysAdminOnly
+              ? 'clerical_registry'
+              : isUserStaff
+              ? 'pending_approval'
+              : 'my_dossiers'
+          );
           showToast(`Đăng nhập thành công: ${user.name}!`);
         }}
       />
     );
   }
+
+  const resolveTemplateForDossier = (dossier: Application): DocumentTemplate => {
+    const matched = templates.find(
+      (t) =>
+        (dossier.templateId && t.id === dossier.templateId) ||
+        (dossier.templateCode && t.code === dossier.templateCode)
+    );
+    return matched || getEffectiveTemplate(dossier);
+  };
 
   const handleCreateWithTemplate = (tmpl: DocumentTemplate) => {
     setTemplateForCreation(tmpl);
@@ -93,7 +259,7 @@ function AppContent() {
   };
 
   const handleEditDraft = (dossier: Application) => {
-    const tmpl = getEffectiveTemplate(dossier);
+    const tmpl = resolveTemplateForDossier(dossier);
     setTemplateForCreation(tmpl);
     setEditingDossier(dossier);
     setSelectedDossier(null);
@@ -227,7 +393,7 @@ function AppContent() {
     dossierId: string,
     decisionNumber: string,
     decisionDate: string,
-    finalPdfUrl: string | File | undefined
+    finalPdfUrl: FinalSignedUploadInput | undefined
   ) => {
     try {
     const updated = await completeDossier(dossierId, decisionNumber, decisionDate, finalPdfUrl, currentUser);
@@ -262,27 +428,29 @@ function AppContent() {
       {isLoading ? (
         <LoadingSpinner />
       ) : selectedDossier ? (
-        <DossierDetailView
-          dossier={selectedDossier}
-          template={getEffectiveTemplate(selectedDossier)}
-          currentUser={currentUser}
-          onBack={() => setSelectedDossier(null)}
-          onEditDossier={(d) => handleEditDraft(d)}
-          onResubmitDossier={handleResubmitDossier}
-          onAdminPrecheck={handleAdminPrecheck}
-          onUploadFacultySignature={handleUploadFacultySignature}
-          onUpdateSchoolSigning={handleUpdateSchoolSigning}
-          onCompleteDossier={handleCompleteDossier}
-          onUpdateDossier={updateDossier}
-          onApproveDossier={handleApproveDossier}
-          onReturnDossier={handleReturnDossier}
-          onNavigate={(tab) => {
-            setSelectedDossier(null);
-            setActiveTab(tab);
-          }}
-        />
+        <Suspense fallback={<LoadingSpinner />}>
+          <DossierDetailView
+            dossier={selectedDossier}
+            template={resolveTemplateForDossier(selectedDossier)}
+            currentUser={currentUser}
+            onBack={() => setSelectedDossier(null)}
+            onEditDossier={(d) => handleEditDraft(d)}
+            onResubmitDossier={handleResubmitDossier}
+            onAdminPrecheck={handleAdminPrecheck}
+            onUploadFacultySignature={handleUploadFacultySignature}
+            onUpdateSchoolSigning={handleUpdateSchoolSigning}
+            onCompleteDossier={handleCompleteDossier}
+            onUpdateDossier={updateDossier}
+            onApproveDossier={handleApproveDossier}
+            onReturnDossier={handleReturnDossier}
+            onNavigate={(tab) => {
+              setSelectedDossier(null);
+              setActiveTab(tab);
+            }}
+          />
+        </Suspense>
       ) : (
-        <>
+        <Suspense fallback={<LoadingSpinner />}>
           {activeTab === 'dashboard' && (
             <DashboardView
               dossiers={dossiers}
@@ -297,28 +465,46 @@ function AppContent() {
           {activeTab === 'templates' && (
             <TemplatesView
               templates={templates}
+              isAdmin={isAdmin}
+              onTemplatesChanged={() => reloadAll()}
               onSelectTemplate={handleCreateWithTemplate}
               onViewDetails={(tmpl) => setTemplateDetailModal(tmpl)}
               onNavigate={setActiveTab}
             />
           )}
 
-          {activeTab === 'create_dossier' && (
-            <CreateDossierView
-              selectedTemplate={templateForCreation}
-              templates={templates}
-              currentUser={currentUser}
-              editingDossier={editingDossier}
-              onSaveDraft={handleSaveDraft}
-              onSubmitDossier={handleSubmitDossier}
-              onCancel={() => {
-                setEditingDossier(null);
-                setTemplateForCreation(null);
-                setActiveTab('my_dossiers');
-              }}
-              onNavigate={setActiveTab}
-            />
-          )}
+          {activeTab === 'create_dossier' &&
+            (templateForCreation && isDynamicTemplate(templateForCreation) ? (
+              <DynamicDossierFormView
+                template={templateForCreation}
+                currentUser={currentUser}
+                editingDossier={editingDossier}
+                existingDossiers={dossiers}
+                onSaveDraft={handleSaveDraft}
+                onSubmitDossier={handleSubmitDossier}
+                onCancel={() => {
+                  setEditingDossier(null);
+                  setTemplateForCreation(null);
+                  setActiveTab('my_dossiers');
+                }}
+                onNavigate={setActiveTab}
+              />
+            ) : (
+              <CreateDossierView
+                selectedTemplate={templateForCreation}
+                templates={templates}
+                currentUser={currentUser}
+                editingDossier={editingDossier}
+                onSaveDraft={handleSaveDraft}
+                onSubmitDossier={handleSubmitDossier}
+                onCancel={() => {
+                  setEditingDossier(null);
+                  setTemplateForCreation(null);
+                  setActiveTab('my_dossiers');
+                }}
+                onNavigate={setActiveTab}
+              />
+            ))}
 
           {activeTab === 'my_dossiers' && (
             <MyDossiersView
@@ -347,8 +533,62 @@ function AppContent() {
               onNavigate={setActiveTab}
             />
           )}
-        </>
+
+          {activeTab === 'clerical_registry' && (
+            <ClericalRegistryView
+              currentUser={currentUser}
+              dossiers={dossiers}
+              onDossiersUpdated={() => reloadAll()}
+            />
+          )}
+
+          {activeTab === 'privacy_center' && (
+            <PrivacyCenterView
+              currentUser={currentUser}
+              onSummaryUpdated={(summary) => {
+                if (summary.hasRequiredConsents) {
+                  setPrivacyGateSummary(null);
+                }
+              }}
+            />
+          )}
+        </Suspense>
       )}
+
+      {privacyGateSummary && !privacyGateSummary.hasRequiredConsents && (
+        <PrivacyPolicyModal
+          isOpen={true}
+          mode="consent_gate"
+          initialSummary={privacyGateSummary}
+          onConsentCompleted={() => {
+            setPrivacyGateSummary(null);
+            showToast('Đã lưu cài đặt xác nhận bảo mật tài khoản!');
+          }}
+          onDeclineAndSignOut={() => {
+            setPrivacyGateSummary(null);
+            handleSignOut();
+          }}
+        />
+      )}
+
+      {(!privacyGateSummary || privacyGateSummary.hasRequiredConsents) &&
+        currentUser.hasPassword === false &&
+        !setupSkipped && (
+          <FirstLoginSetupModal
+            isOpen={true}
+            currentUser={currentUser}
+            onCompleted={(updated) => {
+              updateUser({ ...updated, hasPassword: true });
+              showToast('Đã hoàn tất thiết lập tên, email thông báo và mật khẩu hệ thống!');
+            }}
+            onSkipForNow={() => {
+              try {
+                sessionStorage.setItem(`ctump_setup_skipped:${currentUser.id}`, '1');
+              } catch {}
+              setSetupSkipped(true);
+            }}
+          />
+        )}
 
       {templateDetailModal && (
         <TemplateDetailModal
@@ -367,12 +607,14 @@ function AppContent() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <ToastProvider>
-        <DossierProvider>
-          <AppContent />
-        </DossierProvider>
-      </ToastProvider>
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <ToastProvider>
+          <DossierProvider>
+            <AppContent />
+          </DossierProvider>
+        </ToastProvider>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

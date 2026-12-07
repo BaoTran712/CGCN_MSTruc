@@ -3,7 +3,20 @@
 // Hỗ trợ đầy đủ True Flow + False Flow (6 trạng thái) & Đồng bộ Tài liệu
 // ==========================================
 
-export type UserRole = 'USER' | 'MANAGER' | 'SECRETARY' | 'ADMIN' | 'employee' | 'manager' | 'secretary' | 'admin';
+export type UserRole =
+  | 'USER'
+  | 'DEPT_HEAD'
+  | 'KHCN_REVIEWER'
+  | 'RECTOR'
+  | 'CLERK'
+  | 'SYSTEM_ADMIN'
+  | 'ADMIN'
+  | 'MANAGER'
+  | 'SECRETARY'
+  | 'employee'
+  | 'manager'
+  | 'secretary'
+  | 'admin';
 
 export type DossierStatus =
   // 6 Trạng thái chuẩn True Flow + False Flow:
@@ -66,6 +79,10 @@ export interface User {
   departmentId?: string;
   email: string;
   phone?: string;
+  departmentHead?: string;
+  officialEmail?: string;
+  hasPassword?: boolean;
+  anonymizedAt?: string | null;
   role: UserRole;
   avatarUrl?: string;
   avatar?: string;
@@ -124,6 +141,7 @@ export interface DocumentTemplate {
   downloadsCount: number;
   sections: string[];
   fields: TemplateField[];
+  bundleFiles?: Array<{ label: string; fileName: string; originalName?: string }>;
 }
 
 export type WordTemplate = DocumentTemplate;
@@ -255,6 +273,7 @@ export interface GeneratedDocument {
 
 export interface SignatureConfig {
   departments: string[];          // Danh sách phòng ban tham gia ký (ví dụ: ['Phòng KH&CN', 'Phòng TCKT'])
+  departmentSigners?: Record<string, string>; // Họ tên người ký tương ứng theo từng phòng ban
   rectorRole: string;             // Chức danh BGH: 'HIỆU TRƯỞNG' | 'KT. HIỆU TRƯỞNG / PHÓ HIỆU TRƯỞNG' | custom
   rectorSignerName?: string;      // Tên cụ thể người ký BGH
   recipients: string[];           // Danh sách Nơi nhận (vd: ['Khoa Y', 'Phòng TCKT', 'TTDV&ĐTTNCXH', 'Lưu: VT, KHCN.'])
@@ -366,6 +385,30 @@ export interface Application {
   locked_at?: string;
   locked_by?: string;
   official_version?: number;
+  organ_id?: string;
+  organId?: string;
+  file_catalog_id?: string | null;
+  fileCatalogId?: string | null;
+  file_code?: string | null;
+  fileCode?: string | null;
+  retention_period?: string;
+  retentionPeriod?: string;
+  security_level?: string;
+  securityLevel?: string;
+  priority_level?: string;
+  priorityLevel?: string;
+  page_amount?: number;
+  pageAmount?: number;
+  autograph_note?: string | null;
+  autographNote?: string | null;
+  signature_mode?: string | null;
+  signatureMode?: string | null;
+  signature_verified?: boolean;
+  signatureVerified?: boolean;
+  archive_sha256?: string | null;
+  archiveSha256?: string | null;
+  archived_package_path?: string | null;
+  archivedPackagePath?: string | null;
 }
 
 export type Dossier = Application;
@@ -390,4 +433,219 @@ export type ActiveNavTab =
   | 'create_dossier'
   | 'my_dossiers'
   | 'archived_dossiers'
-  | 'pending_approval';
+  | 'pending_approval'
+  | 'clerical_registry'
+  | 'privacy_center';
+
+export type OutgoingDocType = 'QD' | 'TTr' | 'KH' | 'TB' | 'CV' | 'SY';
+
+export interface OutgoingRegistryEntry {
+  id: string;
+  dossierId: string;
+  dossierCode: string | null;
+  year: number;
+  docType: OutgoingDocType;
+  organCode: string;
+  seqNumber: number;
+  formattedNumber: string;
+  issuedDate: string | null;
+  subject: string;
+  signerName: string;
+  signerPosition: string;
+  recipientPlaces: string;
+  securityLevel: string;
+  priorityLevel: string;
+  pageCount: number;
+  registeredBy: string;
+  registeredByName: string;
+  notes: string;
+  registeredAt: string | null;
+}
+
+export interface FileCatalogItem {
+  id: string;
+  organId: string;
+  year: number;
+  catalogCode: string;
+  title: string;
+  retentionPeriod: string;
+  departmentCode: string | null;
+  isActive: boolean;
+}
+
+export interface SignatureVerificationResult {
+  fileUrl: string;
+  isValidPdf: boolean;
+  pageCount: number;
+  sha256: string | null;
+  hasDigitalSignature: boolean;
+  hasSignatureStructure?: boolean;
+  signatureValid: boolean;
+  cryptographicallyVerified?: boolean;
+  verificationNote?: string;
+  subFilter: string | null;
+  isPdfA: boolean;
+  signatureMode: string;
+}
+
+export interface ArchivalSipResult {
+  packageUrl: string;
+  packageSha256: string;
+  fileCode: string;
+  documentCount: number;
+  totalPages: number;
+  dossier: Application;
+}
+
+export interface MfaStatus {
+  enabled: boolean;
+  verifiedAt: string | null;
+}
+
+export interface MfaSetupPayload {
+  secret: string;
+  otpauthUri: string;
+  enabled: boolean;
+}
+
+export interface SecurityAuditLogItem {
+  id: string;
+  requestId: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+  actorId: string | null;
+  actorEmail: string | null;
+  actorRole: string | null;
+  eventType: string;
+  resourceType: string | null;
+  resourceId: string | null;
+  outcome: 'SUCCESS' | 'FAILURE' | 'DENIED';
+  metadata: Record<string, any> | null;
+  prevHash: string;
+  entryHash: string;
+  createdAt: string | null;
+}
+
+export interface AuditChainVerificationResult {
+  valid: boolean;
+  totalChecked: number;
+  brokenAtId: string | null;
+  reason: string | null;
+}
+
+export type DsarRequestType =
+  | 'ACCESS_EXPORT'
+  | 'RECTIFY'
+  | 'ERASURE'
+  | 'RESTRICT'
+  | 'WITHDRAW_CONSENT';
+
+export type DsarStatus =
+  | 'PENDING'
+  | 'ACKNOWLEDGED'
+  | 'IN_PROGRESS'
+  | 'COMPLETED'
+  | 'REJECTED_LEGAL_HOLD';
+
+export interface PrivacyPolicyInfo {
+  id: string;
+  version: string;
+  title: string;
+  contentMd: string;
+  effectiveAt: string | null;
+  isActive: boolean;
+}
+
+export interface PrivacyConsentStatus {
+  purposeCode: string;
+  title: string;
+  description: string;
+  required: boolean;
+  granted: boolean;
+  policyVersion: string | null;
+  grantedAt: string | null;
+  withdrawnAt: string | null;
+}
+
+export interface DataSubjectRequestItem {
+  id: string;
+  userId: string;
+  requesterEmail: string;
+  requesterName: string;
+  requestType: DsarRequestType;
+  status: DsarStatus;
+  details: string;
+  requestedAt: string;
+  ackDueAt: string;
+  resolveDueAt: string;
+  acknowledgedAt: string | null;
+  resolvedAt: string | null;
+  handlerId: string | null;
+  handlerName: string | null;
+  resolutionNote: string;
+  slaState: 'ON_TRACK' | 'DUE_SOON' | 'OVERDUE' | 'COMPLETED';
+}
+
+export interface PrivacySummary {
+  activePolicy: PrivacyPolicyInfo;
+  purposes: Array<{
+    code: string;
+    required: boolean;
+    title: string;
+    description: string;
+  }>;
+  consents: PrivacyConsentStatus[];
+  hasRequiredConsents: boolean;
+  consentHistory: Array<{
+    id: string;
+    policyVersion: string;
+    purposeCode: string;
+    granted: boolean;
+    grantedAt: string | null;
+    withdrawnAt: string | null;
+    ipAddress: string | null;
+  }>;
+  requests: DataSubjectRequestItem[];
+}
+
+export interface SecurityIncidentItem {
+  id: string;
+  title: string;
+  severity: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  detectedAt: string;
+  reportDeadlineAt: string;
+  incidentNature: string;
+  affectedDataTypes: string[];
+  estimatedSubjects: number;
+  consequences: string;
+  containmentMeasures: string;
+  contactPoint: string;
+  reportedA05At: string | null;
+  notifiedSubjectsAt: string | null;
+  status: 'OPEN' | 'CONTAINED' | 'REPORTED' | 'CLOSED';
+  createdBy: string;
+  createdAt: string;
+  isOverdue72h: boolean;
+}
+
+export interface Mau08ReportData {
+  formCode: string;
+  recipientAuthority: string;
+  organization: string;
+  incidentId: string;
+  title: string;
+  severity: string;
+  status: string;
+  detectedAt: string;
+  reportDeadlineAt: string;
+  reportedA05At: string | null;
+  notifiedSubjectsAt: string | null;
+  within72Hours: boolean;
+  incidentNature: string;
+  affectedDataTypes: string[];
+  estimatedSubjects: number;
+  contactPoint: string;
+  consequences: string;
+  containmentMeasures: string;
+  markdown: string;
+}

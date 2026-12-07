@@ -5,11 +5,13 @@ import {
   FolderOpen,
   Archive,
   ClipboardCheck,
+  BookOpen,
+  Users,
   LogOut,
   X,
 } from 'lucide-react';
 import { ActiveNavTab, User } from '../../types';
-import { isAdminUser } from '../../constants';
+import { isAdminUser, isWorkflowStaffUser, canClericalArchiveUser } from '../../constants';
 import logoUrl from '../../assets/logo.png';
 
 interface SidebarProps {
@@ -48,7 +50,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
     items: NavItem[];
   }
 
-  const isAdmin = isAdminUser(currentUser);
+  const isStaff = isWorkflowStaffUser(currentUser);
+  const isDeptHead = String(currentUser?.role || '').toUpperCase() === 'DEPT_HEAD';
+
+  const adminSectionItems: NavItem[] = [
+    ...(isStaff
+      ? [
+          {
+            id: 'pending_approval' as ActiveNavTab,
+            label: 'Xét duyệt & Trình ký',
+            icon: ClipboardCheck,
+            badge: pendingCount > 0 ? pendingCount : undefined,
+            badgeTone: 'alert' as const,
+          },
+        ]
+      : []),
+  ];
 
   const navSections: NavSection[] = [
     {
@@ -61,17 +78,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'templates',
-          label: 'Biểu mẫu chuẩn',
+          label: 'Danh mục biểu mẫu',
           icon: FileSpreadsheet,
         },
       ],
     },
     {
-      title: 'Hồ sơ cá nhân',
+      title: isDeptHead ? 'Hồ sơ đơn vị' : 'Hồ sơ cá nhân',
       items: [
         {
           id: 'my_dossiers',
-          label: 'Hồ sơ của tôi',
+          label: isDeptHead ? 'Hồ sơ đơn vị & của tôi' : 'Hồ sơ của tôi',
           icon: FolderOpen,
           badge: myDossierCount > 0 ? myDossierCount : undefined,
         },
@@ -83,19 +100,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
       ],
     },
-    ...(isAdmin
+    ...(adminSectionItems.length > 0
       ? [
           {
             title: 'Quản trị & Xét duyệt',
-            items: [
-              {
-                id: 'pending_approval' as ActiveNavTab,
-                label: 'Xét duyệt & Trình ký',
-                icon: ClipboardCheck,
-                badge: pendingCount > 0 ? pendingCount : undefined,
-                badgeTone: 'alert' as const,
-              },
-            ],
+            items: adminSectionItems,
           },
         ]
       : []),
@@ -134,7 +143,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="font-bold text-sm tracking-tight text-slate-900 truncate">
                 CTUMP DocuGov
               </div>
-              <div className="text-[10px] font-medium text-slate-400 truncate">
+              <div className="text-xs font-medium text-slate-500 truncate">
                 Quản lý Hồ sơ CGCN
               </div>
             </div>
@@ -156,7 +165,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="flex-1 overflow-y-auto px-3.5 py-5 space-y-6">
           {navSections.map((sec, secIdx) => (
             <div key={secIdx} className="space-y-1">
-              <div className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 {sec.title}
               </div>
               {sec.items.map((item) => {
@@ -168,10 +177,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => handleItemClick(item.id)}
-                    className={`w-full flex items-center justify-between px-3 py-2.5 text-xs rounded-xl transition-all cursor-pointer group ${
+                    className={`w-full flex items-center justify-between px-3 py-2.5 text-sm rounded-lg transition-all cursor-pointer group ${
                       isActive
-                        ? 'bg-slate-900 text-white font-semibold shadow-2xs'
-                        : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900 font-medium'
+                        ? 'bg-[#0F4C81] text-white font-semibold shadow-2xs'
+                        : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900 font-medium'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 truncate">
@@ -187,7 +196,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                     {item.badge !== undefined && (
                       <span
-                        className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-semibold ${
+                        className={`text-xs px-2 py-0.5 rounded-full tabular-nums font-semibold ${
                           isActive
                             ? 'bg-white/20 text-white'
                             : item.badgeTone === 'alert'
@@ -211,9 +220,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={onSignOut}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-600 hover:text-rose-700 bg-slate-50 hover:bg-rose-50/70 rounded-xl transition-colors cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm font-medium text-slate-600 hover:text-rose-700 bg-slate-50 hover:bg-rose-50/70 rounded-lg transition-colors cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-4 h-4" />
               <span>Đăng xuất</span>
             </button>
           )}

@@ -3,109 +3,154 @@ import { Download, Printer, ZoomIn, ZoomOut, FileText, ShieldCheck, CheckCircle2
 import { Dossier, WordTemplate } from '../../types';
 import { generateAndDownloadDocx, formatAuthorsGroupText } from '../../utils/docxExport';
 import { generateAndDownloadPdf } from '../../utils/pdfExport';
-import { normalizeNFC } from '../../utils/textUtils';
+import { normalizeNFC, stripDuplicateResearchPrefix } from '../../utils/textUtils';
 import { isMau2aTemplateOrDossier, getEffectiveTemplate, getTemplateKey } from '../../utils/templateUtils';
 import { getAbbrFromDepartment } from '../common/DocumentNumberInput';
+import { formatDecree30Month, formatDecree30Day } from '../../../shared/decree30Formatters.js';
 
 interface WordDocumentPreviewProps {
   dossier: Dossier;
   template?: WordTemplate;
   onPrint?: () => void;
   showToolbar?: boolean;
+  allowPdfDownload?: boolean;
+  allowDocxDownload?: boolean;
   className?: string;
 }
 
 function parseDate(iso?: string): { day: string; month: string; year: string } {
+  if (iso && typeof iso === 'string') {
+    const match = iso.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (match) {
+      return {
+        year: match[1],
+        month: formatDecree30Month(match[2]),
+        day: formatDecree30Day(match[3]),
+      };
+    }
+  }
   const d = iso ? new Date(iso) : new Date();
+  if (isNaN(d.getTime())) {
+    const now = new Date();
+    return {
+      day: formatDecree30Day(now.getDate()),
+      month: formatDecree30Month(now.getMonth() + 1),
+      year: now.getFullYear().toString(),
+    };
+  }
   return {
-    day: d.getDate().toString().padStart(2, '0'),
-    month: (d.getMonth() + 1).toString().padStart(2, '0'),
+    day: formatDecree30Day(d.getDate()),
+    month: formatDecree30Month(d.getMonth() + 1),
     year: d.getFullYear().toString(),
   };
+}
+
+function padDocNumberDisplay(docNumber: string): string {
+  const raw = normalizeNFC(docNumber || '');
+  if (!raw.includes('/')) return raw;
+  const idx = raw.indexOf('/');
+  const left = raw.slice(0, idx).trim();
+  const right = raw.slice(idx + 1);
+  if (/^\d$/.test(left)) {
+    return `${left.padStart(2, '0')}/${right}`;
+  }
+  return raw;
 }
 
 const VNDocHeader: React.FC<{
   docNumber: string;
   unitLabel?: string;
+  parentOrgLabel?: string;
   dateStr?: string;
   isMinistry?: boolean;
-}> = ({ docNumber, unitLabel, dateStr, isMinistry = true }) => {
+}> = ({ docNumber, unitLabel, parentOrgLabel, dateStr, isMinistry = true }) => {
   const { day, month, year } = parseDate(dateStr);
+  const formattedDocNumber = padDocNumberDisplay(docNumber || '....... /TTr-ĐV');
   return (
-    <div className="grid grid-cols-12 gap-2 items-start mb-6 text-center leading-snug text-black">
-      {/* Cột trái: Tên cơ quan chủ quản & cơ quan ban hành theo Phụ lục I Nghị định 30/2020/NĐ-CP */}
-      <div className="col-span-5 flex flex-col items-center">
-        {isMinistry ? (
-          <>
-            <div className="text-[12px] font-normal uppercase whitespace-nowrap">
-              BỘ Y TẾ
+    <table className="doc-sig-table mb-5 text-center leading-[1.15] text-black">
+      <colgroup>
+        <col style={{ width: '43.5%' }} />
+        <col style={{ width: '56.5%' }} />
+      </colgroup>
+      <tbody>
+        <tr>
+          {/* Cột trái: Tên cơ quan chủ quản & cơ quan ban hành theo Nghị định 30/2020/NĐ-CP */}
+          <td className="text-center align-top px-0.5">
+            {isMinistry ? (
+              <>
+                <div className="text-[12pt] font-normal uppercase">
+                  {normalizeNFC(parentOrgLabel || 'BỘ Y TẾ')}
+                </div>
+                <div className="inline-flex flex-col items-center">
+                  <div className="text-[12pt] font-bold uppercase leading-[1.15]">
+                    TRƯỜNG ĐẠI HỌC Y DƯỢC
+                    <br />
+                    CẦN THƠ
+                  </div>
+                  <div className="w-2/5 h-[1px] bg-black mt-1 mb-1.5" />
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="text-[12pt] font-normal uppercase whitespace-nowrap">
+                  {normalizeNFC(parentOrgLabel || 'TRƯỜNG ĐH Y DƯỢC CẦN THƠ')}
+                </div>
+                <div className="inline-flex flex-col items-center">
+                  <div className="text-[12pt] font-bold uppercase leading-[1.15]">
+                    {normalizeNFC(unitLabel || 'KHOA / ĐƠN VỊ')}
+                  </div>
+                  <div className="w-2/5 h-[1px] bg-black mt-1 mb-1.5" />
+                </div>
+              </>
+            )}
+            <div className="text-[13pt] font-normal text-black">
+              Số: {formattedDocNumber}
             </div>
-            <div className="inline-flex flex-col items-center">
-              <div className="text-[12px] font-bold uppercase whitespace-nowrap">
-                TRƯỜNG ĐẠI HỌC Y DƯỢC CẦN THƠ
-              </div>
-              <div className="w-2/5 h-[1px] bg-black mt-0.5 mb-1.5" />
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="text-[12px] font-normal uppercase whitespace-nowrap">
-              TRƯỜNG ĐẠI HỌC Y DƯỢC CẦN THƠ
-            </div>
-            <div className="inline-flex flex-col items-center">
-              <div className="text-[12px] font-bold uppercase whitespace-nowrap">
-                {normalizeNFC(unitLabel || 'KHOA / ĐƠN VỊ')}
-              </div>
-              <div className="w-2/5 h-[1px] bg-black mt-0.5 mb-1.5" />
-            </div>
-          </>
-        )}
-        <div className="text-[12.5px] text-black whitespace-nowrap">
-          Số: {normalizeNFC(docNumber || '....... /TTr-ĐV')}
-        </div>
-      </div>
+          </td>
 
-      {/* Cột phải: Quốc hiệu, Tiêu ngữ & Địa danh ngày tháng theo Nghị định 30/2020/NĐ-CP */}
-      <div className="col-span-7 flex flex-col items-center">
-        <div className="text-[12px] font-bold uppercase tracking-tight whitespace-nowrap">
-          CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
-        </div>
-        <div className="inline-flex flex-col items-center">
-          <div className="text-[13.5px] font-bold whitespace-nowrap">
-            Độc lập – Tự do – Hạnh phúc
-          </div>
-          <div className="w-full h-[1px] bg-black mt-0.5 mb-1.5" />
-        </div>
-        <div className="text-[13px] italic text-black whitespace-nowrap">
-          Cần Thơ, ngày {day} tháng {month} năm {year}
-        </div>
-      </div>
-    </div>
+          {/* Cột phải: Quốc hiệu (12pt), Tiêu ngữ (13pt) & Địa danh ngày tháng (13pt nghiêng) */}
+          <td className="text-center align-top px-0.5">
+            <div className="text-[12pt] font-bold uppercase whitespace-nowrap">
+              CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
+            </div>
+            <div className="inline-flex flex-col items-center">
+              <div className="text-[13pt] font-bold whitespace-nowrap">
+                Độc lập - Tự do - Hạnh phúc
+              </div>
+              <div className="w-full h-[1px] bg-black mt-0.5 mb-1.5" />
+            </div>
+            <div className="text-[13pt] italic text-black whitespace-nowrap">
+              Cần Thơ, ngày {day} tháng {month} năm {year}
+            </div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
   );
 };
 
-const SH: React.FC<{ children: React.ReactNode; mt?: number }> = ({ children, mt = 14 }) => (
-  <div style={{ marginTop: mt }} className="font-bold text-[14px] text-gray-950 mb-1">
+const SH: React.FC<{ children: React.ReactNode; mt?: number }> = ({ children, mt = 10 }) => (
+  <div style={{ marginTop: mt }} className="font-bold text-[13pt] text-black mb-[6pt] leading-[1.15]">
     {typeof children === 'string' ? normalizeNFC(children) : children}
   </div>
 );
 
 const CP: React.FC<{ hint?: string; value?: string | number }> = ({ hint, value }) => (
-  <div className="text-[13.5px] text-gray-800 mb-2 leading-relaxed text-justify">
+  <div className="text-[13pt] text-black mb-[6pt] leading-[1.15] text-justify indent-[1cm]">
     {value !== undefined && value !== '' && value !== null ? (
       <span className="font-normal">{normalizeNFC(String(value))}</span>
     ) : hint ? (
-      <span className="text-gray-400 italic">({normalizeNFC(hint)})</span>
+      <span className="text-gray-500 italic">({normalizeNFC(hint)})</span>
     ) : (
-      <span className="text-gray-300 italic">....................................................................................................</span>
+      <span className="text-gray-400 italic">........................................................................................</span>
     )}
   </div>
 );
 
 const IL: React.FC<{ label: string; value?: string | number }> = ({ label, value }) => (
-  <div className="flex items-baseline gap-2 mb-1.5 text-[13.5px]">
-    <span className="font-bold whitespace-nowrap text-gray-900">{normalizeNFC(label)}:</span>
-    <span className="flex-1 border-b border-dotted border-gray-400 pb-0.5 text-gray-800 min-h-[20px]">
+  <div className="flex items-baseline gap-2 mb-[6pt] text-[13pt] leading-[1.15]">
+    <span className="font-bold whitespace-nowrap text-black">{normalizeNFC(label)}:</span>
+    <span className="flex-1 border-b border-dotted border-gray-400 pb-0.5 text-black min-h-[20px]">
       {value !== undefined && value !== '' && value !== null ? normalizeNFC(String(value)) : ''}
     </span>
   </div>
@@ -113,49 +158,86 @@ const IL: React.FC<{ label: string; value?: string | number }> = ({ label, value
 
 const TextBlock: React.FC<{ value?: string; hint?: string }> = ({ value, hint }) => (
   value ? (
-    <div className="text-[13.5px] text-gray-800 whitespace-pre-line leading-relaxed pl-3 border-l-2 border-gray-200 mb-2 text-justify">
+    <div className="text-[13pt] text-black whitespace-pre-line leading-[1.15] mb-[6pt] text-justify indent-[1cm]">
       {normalizeNFC(value)}
     </div>
   ) : (
-    <div className="text-[13.5px] italic text-gray-400 pl-3 mb-2">
+    <div className="text-[13pt] italic text-gray-500 indent-[1cm] mb-[6pt] leading-[1.15]">
       ({normalizeNFC(hint || 'Chưa có nội dung...')})
     </div>
   )
 );
 
+function formatRecipientPreviewLine(raw: string): string {
+  const cleaned = String(raw || '').replace(/\u00A0/g, ' ').trim().replace(/^(?:-\s*)+/, '').trim();
+  if (!cleaned) return '';
+  const withDash = `- ${cleaned}`;
+  return /[;.]$/.test(withDash) ? withDash : `${withDash};`;
+}
+
+function resolveRectorRoleLinesPreview(rawRole?: string): string[] {
+  const normalized = String(rawRole || 'HIỆU TRƯỞNG')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .trim();
+  if (!normalized) return ['HIỆU TRƯỞNG'];
+  if (normalized.includes('\n')) {
+    const lines = normalized.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (lines.length > 0) return lines;
+  }
+  if (normalized.includes('/')) {
+    const parts = normalized.split('/').map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts;
+  }
+  if (/^KT\./i.test(normalized) && /PHÓ\s+HIỆU\s+TRƯỞNG/i.test(normalized)) {
+    return ['KT. HIỆU TRƯỞNG', 'PHÓ HIỆU TRƯỞNG'];
+  }
+  if (/^PHÓ\s+HIỆU\s+TRƯỞNG$/i.test(normalized)) {
+    return ['KT. HIỆU TRƯỞNG', 'PHÓ HIỆU TRƯỞNG'];
+  }
+  return [normalized];
+}
+
 const SigBlock: React.FC<{
   title: string;
-  hint: string;
+  hint?: string;
   name?: string;
   isApproved?: boolean;
   approverName?: string;
   approvedAt?: string;
   isForSig?: boolean;
-}> = ({ title, hint, name }) => {
+}> = ({ title, name }) => {
   const cleanName =
     name && name.trim() !== 'PGS.TS. Nguyễn Văn A' && name.trim() !== 'Phòng KH&CN'
       ? name.trim()
       : '';
+  const titleLines = normalizeNFC(title || '').split('\n').map((l) => l.trim()).filter(Boolean);
   return (
-    <div className="text-center flex-1 px-2">
-      <div className="font-bold uppercase text-[12.5px] text-gray-900">{normalizeNFC(title)}</div>
-      <div className="italic text-[11.5px] text-gray-600 mb-2">{normalizeNFC(hint)}</div>
-      <div className="h-20 flex items-center justify-center">
-        <span className="text-gray-300 italic text-[12px]">Ký và ghi rõ họ tên</span>
-      </div>
-      <div className="font-bold text-[13.5px] text-gray-900">
-        {cleanName ? normalizeNFC(cleanName) : '...................................................'}
-      </div>
+    <div className="text-center text-black doc-no-break leading-[1.15]">
+      {titleLines.map((line, idx) => (
+        <div key={idx} className="font-bold text-[13pt] leading-[1.15] text-black">
+          {line}
+        </div>
+      ))}
+      <div style={{ height: '2.7cm' }} aria-hidden="true" />
+      {cleanName ? (
+        <div className="font-bold text-[13pt] leading-[1.15] text-black">
+          {normalizeNFC(cleanName)}
+        </div>
+      ) : (
+        <div className="min-h-[16pt]" aria-hidden="true" />
+      )}
     </div>
   );
 };
 
-/* ── Bảng chữ ký động phòng ban & BGH (Dynamic Signature Block) theo Nghị định 30 ── */
+/* ── Bảng chữ ký động phòng ban & BGH (Borderless Fixed Table theo Nghị định 30/2020/NĐ-CP) ── */
 const DynamicSignatureBlock: React.FC<{ dossier: Dossier; is2a?: boolean }> = ({ dossier, is2a }) => {
   const d = dossier.formData || {};
 
   const sigConfig = dossier.signature_config || dossier.signatureConfig;
   const depts: string[] = sigConfig?.departments ?? ['Phòng KH&CN', 'Phòng TCKT'];
+  const departmentSigners: Record<string, string> = sigConfig?.departmentSigners || {};
   const rectorRole: string = sigConfig?.rectorRole || 'HIỆU TRƯỞNG';
   const rectorSignerName: string = sigConfig?.rectorSignerName || '';
 
@@ -166,91 +248,121 @@ const DynamicSignatureBlock: React.FC<{ dossier: Dossier; is2a?: boolean }> = ({
     '- TTDV&ĐTTNCXH;',
     '- Lưu: VT, KHCN.',
   ];
-  const recipients: string[] = sigConfig?.recipients && sigConfig.recipients.length > 0
-    ? sigConfig.recipients.map((r) => r.trim().startsWith('-') ? r.trim() : `- ${r.trim()};`)
-    : defaultRecipients;
-
-  const deptPairs: { col1: string; col2?: string }[] = [];
-  for (let i = 0; i < depts.length; i += 2) {
-    deptPairs.push({
-      col1: depts[i],
-      col2: depts[i + 1],
-    });
-  }
+  const recipients: string[] =
+    sigConfig?.recipients && sigConfig.recipients.length > 0
+      ? sigConfig.recipients.map(formatRecipientPreviewLine).filter(Boolean)
+      : defaultRecipients;
 
   const rawTruongDonVi = d.truong_don_vi || '';
   const truongDonViName =
     rawTruongDonVi.trim() === 'PGS.TS. Nguyễn Văn A' ? '' : rawTruongDonVi.trim();
-  const chuNhiemName = d.full_name || dossier.createdBy?.name || '';
+  const chuNhiemName = d.full_name || d.ho_ten || dossier.createdBy?.name || '';
   const receiverManagerName = d.receiver_manager || d.truong_don_vi_nhan || '';
 
+  const deptRows: string[][] = [];
+  if (depts.length === 3) {
+    deptRows.push(depts);
+  } else if (depts.length === 5) {
+    deptRows.push(depts.slice(0, 3));
+    deptRows.push(depts.slice(3, 5));
+  } else {
+    for (let i = 0; i < depts.length; i += 2) {
+      deptRows.push(depts.slice(i, i + 2));
+    }
+  }
+
+  const rectorLines = resolveRectorRoleLinesPreview(rectorRole);
+
   return (
-    <div className="mt-8 pt-4">
-      {/* BẢNG 1: Khối chữ ký Đơn vị, Cá nhân và Các Phòng ban chức năng (Bố cục 3 cột) */}
-      <table className="w-full border-collapse border-0 text-center mb-6">
+    <div className="mt-6 pt-2">
+      {/* BẢNG 1: Đơn vị & Chủ nhiệm đề tài (Borderless Fixed 50% / 50%) */}
+      <table className="doc-sig-table mb-4">
+        <colgroup>
+          <col style={{ width: '50%' }} />
+          <col style={{ width: '50%' }} />
+        </colgroup>
         <tbody>
-          {/* Hàng 1: Đơn vị & Chủ nhiệm đề tài */}
           <tr>
-            <td className="w-[45%] align-top text-center">
+            <td className="text-center align-top">
               <SigBlock
                 title={is2a ? (receiverManagerName ? 'Trưởng đơn vị nhận' : 'Trưởng đơn vị') : 'Trưởng đơn vị'}
-                hint="(Ký và ghi rõ họ tên)"
                 name={is2a && receiverManagerName ? receiverManagerName : truongDonViName}
               />
             </td>
-            <td className="w-[10%]"></td>
-            <td className="w-[45%] align-top text-center">
+            <td className="text-center align-top">
               <SigBlock
                 title={is2a ? 'Trưởng đơn vị giao/Chủ nhiệm đề tài' : 'Cá nhân/Chủ nhiệm đề tài'}
-                hint="(Ký và ghi rõ họ tên)"
                 name={chuNhiemName}
               />
             </td>
           </tr>
-
-          {/* Hàng tiêu đề 2 (Động): Các phòng ban chức năng */}
-          {deptPairs.map((pair, pIdx) => (
-            <tr key={pIdx}>
-              <td className="w-[45%] align-top text-center pt-6">
-                <SigBlock title={pair.col1} hint="(Ký và ghi rõ họ tên)" />
-              </td>
-              <td className="w-[10%]"></td>
-              <td className="w-[45%] align-top text-center pt-6">
-                {pair.col2 ? (
-                  <SigBlock title={pair.col2} hint="(Ký và ghi rõ họ tên)" />
-                ) : null}
-              </td>
-            </tr>
-          ))}
         </tbody>
       </table>
 
-      {/* BẢNG 2: Khối Nơi nhận và Chữ ký Ban Giám hiệu (Bố cục 4 cột) */}
-      <div className="flex justify-between items-start mt-8 pt-4 border-t border-gray-100">
-        {/* Cột 1: Nơi nhận */}
-        <div className="text-[12px] text-gray-800 leading-snug">
-          <div className="font-bold italic text-[12px]">Nơi nhận:</div>
-          {recipients.map((rec, rIdx) => (
-            <div key={rIdx} className="text-[11px]">{rec}</div>
-          ))}
-        </div>
+      {/* BẢNG 1B: Các phòng ban chức năng (Borderless Fixed 2 hoặc 3 cột) */}
+      {deptRows.map((rowDepts, rIdx) => (
+        <table key={rIdx} className="doc-sig-table mb-4">
+          <colgroup>
+            {rowDepts.length === 3 ? (
+              <>
+                <col style={{ width: '33.333%' }} />
+                <col style={{ width: '33.333%' }} />
+                <col style={{ width: '33.334%' }} />
+              </>
+            ) : (
+              <>
+                <col style={{ width: '50%' }} />
+                <col style={{ width: '50%' }} />
+              </>
+            )}
+          </colgroup>
+          <tbody>
+            <tr>
+              {rowDepts.map((deptName, cIdx) => (
+                <td key={cIdx} className="text-center align-top">
+                  <SigBlock title={deptName} name={departmentSigners[deptName]} />
+                </td>
+              ))}
+              {rowDepts.length === 1 && <td className="text-center align-top" />}
+            </tr>
+          </tbody>
+        </table>
+      ))}
 
-        {/* Cột 3: Chức danh Ban Giám hiệu */}
-        <div className="text-center pr-12">
-          {rectorRole.includes('KT.') || rectorRole.includes('PHÓ HIỆU TRƯỞNG') ? (
-            <>
-              <div className="font-bold uppercase text-[12.5px]">KT. HIỆU TRƯỞNG</div>
-              <div className="font-bold uppercase text-[12.5px]">PHÓ HIỆU TRƯỞNG</div>
-            </>
-          ) : (
-            <div className="font-bold uppercase text-[13px]">{rectorRole}</div>
-          )}
-          <div className="h-16" />
-          <div className="font-bold text-[13.5px]">
-            {rectorSignerName || '...................................................'}
-          </div>
-        </div>
-      </div>
+      {/* BẢNG 2: Khối Nơi nhận (42%) & Ban Giám hiệu (58%) - Borderless Fixed Table */}
+      <table className="doc-sig-table mt-4">
+        <colgroup>
+          <col style={{ width: '42%' }} />
+          <col style={{ width: '58%' }} />
+        </colgroup>
+        <tbody>
+          <tr>
+            <td className="text-left align-top text-black leading-[1.15]">
+              <div className="font-bold italic text-[12pt] mb-0.5">Nơi nhận:</div>
+              {recipients.map((rec, rIdx) => (
+                <div key={rIdx} className="text-[11pt] font-normal leading-[1.15]">
+                  {normalizeNFC(rec)}
+                </div>
+              ))}
+            </td>
+            <td className="text-center align-top text-black leading-[1.15]">
+              {rectorLines.map((line, idx) => (
+                <div key={idx} className="font-bold uppercase text-[13pt] leading-[1.15] whitespace-nowrap">
+                  {normalizeNFC(line)}
+                </div>
+              ))}
+              <div style={{ height: '2.7cm' }} aria-hidden="true" />
+              {rectorSignerName ? (
+                <div className="font-bold text-[13pt] leading-[1.15] text-black">
+                  {normalizeNFC(rectorSignerName)}
+                </div>
+              ) : (
+                <div className="min-h-[16pt]" aria-hidden="true" />
+              )}
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   );
 };
@@ -263,30 +375,55 @@ const Mau1aTTCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
   const forSig = ['USER_SIGNED', 'SECRETARY_RECEIVED', 'COMPLETED'].includes(dossier.status);
 
   return (
-    <div className="font-document leading-normal text-black text-[13.5px]">
+    <div className="font-document leading-[1.15] text-black text-[13pt]">
       <VNDocHeader
-        docNumber={`      /TTr-${getAbbrFromDepartment(d.department || dossier.createdBy?.department)}`}
+        docNumber={
+          (d.proposal_number || d.so_to_trinh || '').trim()
+            ? String(d.proposal_number || d.so_to_trinh).includes('/')
+              ? String(d.proposal_number || d.so_to_trinh).trim()
+              : `${String(d.proposal_number || d.so_to_trinh).trim()}/TTr-${getAbbrFromDepartment(d.department || dossier.createdBy?.department)}`
+            : `      /TTr-${getAbbrFromDepartment(d.department || dossier.createdBy?.department)}`
+        }
         unitLabel={d.department || dossier.createdBy.department || 'KHOA / ĐƠN VỊ'}
-        dateStr={dossier.createdAt}
+        parentOrgLabel={d.don_vi_chu_quan}
+        dateStr={d.document_date || dossier.createdAt}
         isMinistry={false}
       />
 
       <div className="text-center my-5">
-        <div className="font-bold text-[15px] uppercase tracking-wide">TỜ TRÌNH</div>
-        <div className="text-[13.5px] font-semibold mt-1">
-          {getTemplateKey(dossier) === '1a' || !getTemplateKey(dossier)
-            ? 'Về việc chuyển giao tri thức: từ kết quả đề tài nghiên cứu '
-            : `${getEffectiveTemplate(dossier).title.replace(/^Tờ trình /, 'Về việc ')}: `}
-          <span className="font-bold">
-            {d.ten_de_tai || d.research_title || '...................................................'}
-          </span>{' '}
-          {(!getTemplateKey(dossier) || getTemplateKey(dossier) === '1a') && 'vào bài giảng – giáo trình, tài liệu tập huấn giảng dạy'}
+        <div className="font-bold text-[14pt] uppercase tracking-wide">TỜ TRÌNH</div>
+        <div className="text-[13pt] font-bold mt-1">
+          {(() => {
+            const tplKey = getTemplateKey(dossier);
+            const isDefault1a = tplKey === '1a' || !tplKey;
+            const rawTopic = d.ten_de_tai || d.research_title || '';
+            if (!isDefault1a) {
+              return (
+                <>
+                  {`${getEffectiveTemplate(dossier).title.replace(/^Tờ trình /, 'Về việc ')}: `}
+                  <span className="font-bold">
+                    {rawTopic || '...................................................'}
+                  </span>
+                </>
+              );
+            }
+            const cleanTopic = rawTopic ? stripDuplicateResearchPrefix(rawTopic) : '';
+            const topicDisplay = rawTopic.trim() ? cleanTopic : '...................................................';
+            return (
+              <>
+                {'Về việc chuyển giao tri thức: từ kết quả đề tài nghiên cứu '}
+                {topicDisplay ? <><span className="font-bold">{topicDisplay}</span>{' '}</> : null}
+                {'vào bài giảng – giáo trình, tài liệu tập huấn giảng dạy'}
+              </>
+            );
+          })()}
         </div>
+        <div className="w-36 h-[1px] bg-black mt-1.5 mx-auto" />
       </div>
 
-      <div className="mb-4 text-center">
-        <span className="italic font-bold">Kính gửi: </span>
-        <span className="font-bold">Ban Giám Hiệu trường Đại học Y Dược Cần Thơ</span>
+      <div className="mb-4 text-center text-[13pt]">
+        <span className="font-normal">Kính gửi: </span>
+        <span className="font-normal">Ban Giám hiệu Trường Đại học Y Dược Cần Thơ</span>
       </div>
 
       <IL label="Người trình" value={d.full_name || dossier.createdBy.name} />
@@ -300,7 +437,7 @@ const Mau1aTTCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
 
       <SH>II. Nội dung chuyển giao bao gồm:</SH>
 
-      <div className="font-semibold text-[13.5px] mt-2 mb-1">
+      <div className="font-bold text-[13pt] mt-2 mb-1">
         1. Nhu cầu cần sử dụng của đơn vị tiếp nhận chuyển giao:
       </div>
       <CP
@@ -308,7 +445,7 @@ const Mau1aTTCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
         value={d.receiver_needs}
       />
 
-      <div className="font-semibold text-[13.5px] mt-2 mb-1">
+      <div className="font-bold text-[13pt] mt-2 mb-1">
         2. Đáp ứng thực hiện chuyển giao của cá nhân/ đơn vị có sản phẩm chuyển giao:
       </div>
       <CP
@@ -316,7 +453,7 @@ const Mau1aTTCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
         value={d.provider_capacity}
       />
 
-      <div className="font-semibold text-[13.5px] mt-2 mb-1">
+      <div className="font-bold text-[13pt] mt-2 mb-1">
         3. Mục tiêu của chuyển giao:
       </div>
       <CP
@@ -324,7 +461,7 @@ const Mau1aTTCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
         value={d.transfer_goals}
       />
 
-      <div className="font-semibold text-[13.5px] mt-2 mb-1">
+      <div className="font-bold text-[13pt] mt-2 mb-1">
         4. Đối tượng chuyển giao:
       </div>
       <CP
@@ -332,7 +469,7 @@ const Mau1aTTCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
         value={d.transfer_target}
       />
 
-      <div className="font-semibold text-[13.5px] mt-2 mb-1">
+      <div className="font-bold text-[13pt] mt-2 mb-1">
         5. Phương thức chuyển giao:
       </div>
       <CP
@@ -340,7 +477,7 @@ const Mau1aTTCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
         value={d.transfer_method}
       />
 
-      <div className="font-semibold text-[13.5px] mt-2 mb-1">
+      <div className="font-bold text-[13pt] mt-2 mb-1">
         6. Hình thức chuyển giao:
       </div>
       <CP
@@ -348,7 +485,7 @@ const Mau1aTTCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
         value={d.transfer_form || 'Chuyển giao công nghệ độc lập.'}
       />
 
-      <div className="font-semibold text-[13.5px] mt-2 mb-1">
+      <div className="font-bold text-[13pt] mt-2 mb-1">
         7. Quyền chuyển giao cụ thể đối với sản phẩm tri thức:
       </div>
       <CP
@@ -371,10 +508,10 @@ const Mau1aTTCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
         value={d.funding_source || 'Từ nguồn kinh phí của Trường theo quy chế chi tiêu nội bộ.'}
       />
 
-      <div className="mt-4 text-[13.5px] italic text-justify leading-relaxed">
-        Kính mong Ban Giám Hiệu xem xét và phê duyệt.
+      <div className="mt-4 text-[13pt] italic text-justify indent-[1cm] leading-[1.15] text-black">
+        Kính mong Ban Giám hiệu xem xét và phê duyệt.
       </div>
-      <div className="text-[13.5px] italic text-justify leading-relaxed mb-4">
+      <div className="text-[13pt] italic text-justify indent-[1cm] leading-[1.15] text-black mb-4">
         Trân trọng./.
       </div>
 
@@ -402,7 +539,7 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
     ? (() => {
         const dt = new Date(rawTime);
         const dd = String(dt.getDate()).padStart(2, '0');
-        const mm = String(dt.getMonth() + 1).padStart(2, '0');
+        const mm = formatDecree30Month(dt.getMonth() + 1);
         const yyyy = dt.getFullYear();
         return `Ngày ${dd} tháng ${mm} năm ${yyyy}`;
       })()
@@ -420,7 +557,7 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
   };
 
   const steeringList = parseLines(d.steering_committee || d.ban_chi_dao, [
-    '1. Đại diện Ban Giám Hiệu - Trưởng ban',
+    '1. Đại diện Ban Giám hiệu - Trưởng ban',
     '2. Trưởng Phòng KH&CN - Phó Trưởng ban',
   ]);
   const orgList = parseLines(d.organizing_committee || d.ban_to_chuc, [
@@ -443,7 +580,7 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
           : Boolean(d.workshop_chair || d.workshop_speaker || d.workshop_program || d.workshop_budget || d.chu_toa || d.bao_cao_vien);
 
   const chairList = parseLines(d.workshop_chair || d.chu_toa, [
-    '1. Đại diện Ban Giám Hiệu - Chủ tọa',
+    '1. Đại diện Ban Giám hiệu - Chủ tọa',
     '2. Đại diện Ban Chủ nhiệm Khoa - Đồng Chủ tọa',
   ]);
   const speakerList = parseLines(d.workshop_speaker || d.bao_cao_vien, [
@@ -534,22 +671,29 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
   })();
 
   return (
-    <div className="font-document leading-relaxed text-black text-[13.5px]">
+    <div className="font-document leading-[1.15] text-black text-[13pt]">
       <VNDocHeader
-        docNumber={`           /KH-${unitAbbr}`}
+        docNumber={
+          (d.plan_code || d.so_ke_hoach || '').trim()
+            ? String(d.plan_code || d.so_ke_hoach).includes('/')
+              ? String(d.plan_code || d.so_ke_hoach).trim()
+              : `${String(d.plan_code || d.so_ke_hoach).trim()}/KH-${unitAbbr}`
+            : `           /KH-${unitAbbr}`
+        }
         unitLabel={d.department || dossier.createdBy?.department || 'Khoa/Đơn vị'}
-        dateStr={dossier.createdAt}
+        parentOrgLabel={d.don_vi_chu_quan}
+        dateStr={d.document_date || dossier.createdAt}
         isMinistry={true}
       />
 
       <div className="text-center my-5">
-        <div className="font-bold text-[15px] uppercase tracking-wide text-black">KẾ HOẠCH</div>
-        <div className="text-[14px] font-bold mt-1 text-black">{(!getTemplateKey(dossier) || getTemplateKey(dossier) === '2a') ? 'Về việc tổ chức chuyển giao công nghệ' : getEffectiveTemplate(dossier).title.replace(/^Kế hoạch /, 'Về việc ')}</div>
+        <div className="font-bold text-[14pt] uppercase tracking-wide text-black">KẾ HOẠCH</div>
+        <div className="text-[13pt] font-bold mt-1 text-black">{(!getTemplateKey(dossier) || getTemplateKey(dossier) === '2a') ? 'Về việc tổ chức chuyển giao công nghệ' : getEffectiveTemplate(dossier).title.replace(/^Kế hoạch /, 'Về việc ')}</div>
         <div className="inline-flex flex-col items-center">
-          <div className="text-[14px] font-bold mt-0.5 text-black">
+          <div className="text-[13pt] font-bold mt-0.5 text-black">
             “{d.product_name || 'Tên sản phẩm chuyển giao'}”
           </div>
-          <div className="w-28 h-[1px] bg-black mt-1.5" />
+          <div className="w-36 h-[1px] bg-black mt-1.5" />
         </div>
       </div>
 
@@ -579,17 +723,17 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
       />
 
       <SH>V. Bên nhận chuyển giao</SH>
-      <div className="text-[13.5px] mb-2 text-black text-justify indent-7">
+      <div className="text-[13pt] mb-[6pt] leading-[1.15] text-black text-justify indent-[1cm]">
         {d.receiving_party ||
           'Bệnh viện Trường Đại học Y Dược Cần Thơ (đầu mối: Phòng Kế hoạch tổng hợp) – theo Phiếu đề xuất nhu cầu tiếp nhận chuyển giao công nghệ; người đại diện BS.CKII. Lại Văn Nông.'}
       </div>
 
       <SH>VI. Thời gian, địa điểm chuyển giao</SH>
-      <div className="text-[13.5px] mb-1 text-black text-justify">
+      <div className="text-[13pt] mb-1 text-black text-justify leading-[1.15]">
         <span className="font-bold">6.1. Thời gian: </span>
         <span>{formattedTime}</span>
       </div>
-      <div className="text-[13.5px] mb-2 text-black text-justify">
+      <div className="text-[13pt] mb-2 text-black text-justify leading-[1.15]">
         <span className="font-bold">6.2. Địa điểm: </span>
         <span>
           {d.transfer_location ||
@@ -598,7 +742,7 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
       </div>
 
       <SH>VII. Chi phí chuyển giao</SH>
-      <div className="text-[13.5px] mb-2 text-black text-justify indent-7">
+      <div className="text-[13pt] mb-[6pt] leading-[1.15] text-black text-justify indent-[1cm]">
         {d.transfer_cost !== undefined && d.transfer_cost !== null && String(d.transfer_cost).trim() !== '' ? (
           /^(0|không thu phí)/i.test(String(d.transfer_cost).trim()) ? (
             "Không thu phí chuyển giao. Chi phí phát sinh (nếu có) thực hiện theo quy chế chi tiêu nội bộ của Trường."
@@ -613,7 +757,7 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
       </div>
 
       <SH>VIII. Ban chỉ đạo – tổ chức chuyển giao</SH>
-      <div className="space-y-2 text-[13.5px] text-black mb-2">
+      <div className="space-y-2 text-[13pt] text-black mb-2">
         <div>
           <div className="font-bold">8.1. Ban chỉ đạo</div>
           <div className="space-y-1 pl-2 mt-0.5">
@@ -652,7 +796,7 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
       {hasWorkshop && (
         <>
           <SH>IX. Hội thảo chuyển giao</SH>
-          <div className="space-y-2.5 text-[13.5px] text-black mb-2">
+          <div className="space-y-2.5 text-[13pt] text-black mb-2">
             <div>
               <div className="font-bold">9.1. Chủ tọa</div>
               <div className="space-y-1 pl-2 mt-0.5">
@@ -677,7 +821,7 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
             </div>
             <div>
               <div className="font-bold mb-1">9.3. Chương trình chi tiết của hội thảo</div>
-              <table className="w-full border-collapse border border-black text-[12.5px] my-1">
+              <table className="w-full border-collapse border border-black text-[12pt] leading-[1.25] my-1">
                 <thead>
                   <tr className="bg-slate-50 font-bold text-center">
                     <th className="border border-black p-1.5 w-32">Thời gian</th>
@@ -698,7 +842,7 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
             </div>
             <div>
               <div className="font-bold mb-1">9.4. Phân công nhiệm vụ tổ chức</div>
-              <table className="w-full border-collapse border border-black text-[12.5px] my-1">
+              <table className="w-full border-collapse border border-black text-[12pt] leading-[1.25] my-1">
                 <thead>
                   <tr className="bg-slate-50 font-bold text-center">
                     <th className="border border-black p-1.5 w-12">STT</th>
@@ -729,14 +873,14 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
         <>
           <SH>X. Quản lý rủi ro trong chuyển giao</SH>
 
-          <div className="font-bold text-[13.5px] mt-2 mb-1 text-black">
+          <div className="font-bold text-[13pt] mt-2 mb-1 text-black">
             10.1. Xác định và đánh giá rủi ro
           </div>
-          <div className="text-[12.5px] italic text-gray-800 mb-1.5">
+          <div className="text-[12pt] italic text-gray-800 mb-1.5 leading-[1.3]">
             Thang đánh giá: P (khả năng xảy ra) và S (mức độ ảnh hưởng) chấm từ 1 đến 5; R = P × S; R ≤ 4: Thấp; 5 ≤ R ≤ 9: Trung bình; R ≥ 10: Cao.
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse border border-black text-center text-[12.5px] my-1.5">
+            <table className="w-full border-collapse border border-black text-center text-[11pt] leading-[1.25] my-1.5">
               <thead>
                 <tr className="bg-slate-50 font-bold">
                   <th className="border border-black p-1.5 w-10 text-center">Stt</th>
@@ -775,11 +919,11 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
             </table>
           </div>
 
-          <div className="font-bold text-[13.5px] mt-3.5 mb-1.5 text-black">
+          <div className="font-bold text-[13pt] mt-3.5 mb-1.5 text-black">
             10.2. Biện pháp kiểm soát rủi ro
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse border border-black text-center text-[12px] my-1.5">
+            <table className="w-full border-collapse border border-black text-center text-[11pt] leading-[1.25] my-1.5">
               <thead>
                 <tr className="bg-slate-50 font-bold">
                   <th className="border border-black p-1.5 w-9 text-center">Stt</th>
@@ -822,7 +966,7 @@ const Mau2aKHCGCN: React.FC<{ dossier: Dossier }> = ({ dossier: rawDossier }) =>
   );
 };
 
-/* ── Generic Preview for Custom Templates ── */
+/* ── Generic Preview for Custom Templates (bao gồm Mẫu 5a-BB.CGCN) ── */
 const GenericDocPreview: React.FC<{ dossier: Dossier; template?: WordTemplate }> = ({
   dossier: rawDossier,
   template,
@@ -830,68 +974,91 @@ const GenericDocPreview: React.FC<{ dossier: Dossier; template?: WordTemplate }>
   const dossier = normalizeNFC(rawDossier);
   const data = dossier.formData || {};
   const approved = ['APPROVED', 'USER_SIGNED', 'SECRETARY_RECEIVED', 'COMPLETED'].includes(dossier.status);
+  const unitLabel = data.don_vi_chu_quan || data.department || dossier.createdBy?.department || 'ĐƠN VỊ CÔNG TÁC';
+  const unitAbbr = getAbbrFromDepartment(data.department || dossier.createdBy?.department);
+  const rawDocNum = data.so_bien_ban || data.so_hieu || dossier.code || '';
+  const docNumber = String(rawDocNum).includes('/') ? rawDocNum : `${rawDocNum || '      '}/BB-${unitAbbr}`;
+  const docTitleUpper = normalizeNFC(template?.name || dossier.title || 'BIÊN BẢN CHUYỂN GIAO').toUpperCase();
+  const truongDonViNhan = data.truong_don_vi_nhan || data.receiver_manager || '';
+  const donViNhan = data.don_vi_nhan || data.receiving_party || 'đơn vị tiếp nhận';
+  const hasSigConfig = Boolean(dossier.signature_config || dossier.signatureConfig);
 
   return (
-    <div className="font-document leading-normal text-black text-[13.5px]">
+    <div className="font-document leading-[1.15] text-black text-[13pt]">
       <VNDocHeader
-        docNumber={dossier.code}
-        unitLabel={dossier.createdBy.department || 'ĐƠN VỊ CÔNG TÁC'}
-        dateStr={dossier.createdAt}
-        isMinistry={true}
+        docNumber={docNumber}
+        unitLabel={unitLabel}
+        parentOrgLabel={data.don_vi_chu_quan}
+        dateStr={data.document_date || dossier.createdAt}
+        isMinistry={false}
       />
 
-      <div className="text-center my-6">
-        <div className="font-bold text-[16px] uppercase tracking-wide">
-          {normalizeNFC(template?.name || dossier.title || 'VĂN BẢN ĐỀ NGHỊ')}
+      <div className="text-center my-5">
+        <div className="font-bold text-[14pt] uppercase tracking-wide text-black">
+          {docTitleUpper}
         </div>
-        <div className="text-[12px] text-gray-500 font-mono mt-1">
-          Mã biểu mẫu: {template?.code || 'BM-GENERIC'}
-        </div>
+        {data.doi_tuong_chuyen_giao || data.ten_de_tai || data.product_name ? (
+          <div className="text-[13pt] font-bold mt-1 text-black">
+            Về việc chuyển giao {normalizeNFC(String(data.doi_tuong_chuyen_giao || data.ten_de_tai || data.product_name))}
+          </div>
+        ) : null}
+        <div className="w-36 h-[1px] bg-black mt-1.5 mx-auto" />
       </div>
 
-      <div className="space-y-3 mt-6">
+      <div className="space-y-1.5 mt-4 text-black leading-[1.15]">
         {template && template.fields ? (
           template.fields.map((field) => {
             const key = field.name || field.key || field.id;
             const val = data[key];
             return (
-              <div key={field.id} className="text-[13.5px]">
-                <span className="font-semibold text-gray-900">- {normalizeNFC(field.label)}: </span>
+              <div key={field.id} className="text-[13pt] text-black leading-[1.15] mb-[6pt] text-justify indent-[1cm]">
+                <span className="font-bold text-black">{normalizeNFC(field.label)}: </span>
                 {val !== undefined && val !== null && val !== '' ? (
-                  <span className="text-gray-800">
+                  <span className="text-black">
                     {Array.isArray(val) ? val.join(', ') : normalizeNFC(String(val))}
                   </span>
                 ) : (
-                  <span className="text-gray-300 italic">....................................................................</span>
+                  <span className="text-gray-400 italic">....................................................................</span>
                 )}
               </div>
             );
           })
         ) : (
           Object.entries(data).map(([key, val]) => (
-            <div key={key} className="text-[13.5px]">
-              <span className="font-semibold text-gray-900">- {normalizeNFC(key)}: </span>
-              <span className="text-gray-800">{normalizeNFC(String(val || ''))}</span>
+            <div key={key} className="text-[13pt] text-black leading-[1.15] mb-[6pt] text-justify indent-[1cm]">
+              <span className="font-bold text-black">{normalizeNFC(key)}: </span>
+              <span className="text-black">{normalizeNFC(String(val || ''))}</span>
             </div>
           ))
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-8 text-center mt-12 pt-6">
-        <SigBlock
-          title="Người lập biểu"
-          hint="(Ký và ghi rõ họ tên)"
-          name={dossier.createdBy.name}
-        />
-        <SigBlock
-          title="Thủ trưởng đơn vị duyệt"
-          hint="(Ký và ghi rõ họ tên)"
-          name={approved ? dossier.assignedManager?.name : undefined}
-          isApproved={approved}
-          approverName={dossier.assignedManager?.name}
-          approvedAt={dossier.approvedAt}
-        />
-      </div>
+      {hasSigConfig ? (
+        <DynamicSignatureBlock dossier={dossier} is2a={false} />
+      ) : (
+        <table className="doc-sig-table mt-8">
+          <colgroup>
+            <col style={{ width: '50%' }} />
+            <col style={{ width: '50%' }} />
+          </colgroup>
+          <tbody>
+            <tr>
+              <td className="text-center align-top">
+                <SigBlock
+                  title={`Trưởng ${donViNhan} nhận`}
+                  name={truongDonViNhan || (approved ? dossier.assignedManager?.name : undefined)}
+                />
+              </td>
+              <td className="text-center align-top">
+                <SigBlock
+                  title="Chủ nhiệm đề tài"
+                  name={data.ho_ten || data.full_name || dossier.createdBy?.name}
+                />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      )}
     </div>
   );
 };
@@ -901,6 +1068,8 @@ export const WordDocumentPreview: React.FC<WordDocumentPreviewProps> = ({
   template,
   onPrint,
   showToolbar = true,
+  allowPdfDownload,
+  allowDocxDownload = true,
   className = '',
 }) => {
   const [zoom, setZoom] = useState<number>(100);
@@ -956,6 +1125,19 @@ export const WordDocumentPreview: React.FC<WordDocumentPreviewProps> = ({
     ? (dossier as any).status_2a === 'APPROVED' || overallApproved
     : (dossier as any).status_1a === 'APPROVED' || overallApproved;
 
+  const canShowPdfButton = allowPdfDownload !== undefined ? allowPdfDownload : isCurrentFormApproved;
+  const canShowDocxButton = allowDocxDownload !== false;
+
+  const isGenericCustomDoc =
+    !getTemplateKey(template) &&
+    !getTemplateKey(dossier) &&
+    Boolean(
+      template &&
+        ((template as any).isCustom ||
+          Boolean(template.fileName) ||
+          /5a|bb\.cgcn|biên bản/i.test(`${template.code || ''} ${template.name || ''} ${dossier.title || ''}`))
+    );
+
   return (
     <div className={`flex flex-col h-full bg-slate-100 rounded-lg overflow-hidden border border-slate-200 ${className}`}>
       {showToolbar && (
@@ -1008,36 +1190,40 @@ export const WordDocumentPreview: React.FC<WordDocumentPreviewProps> = ({
 
             
 
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              disabled={isExportingPdf}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors disabled:opacity-50 shadow-sm cursor-pointer whitespace-nowrap shrink-0 ${
-                isCurrentFormApproved
-                  ? 'text-white bg-emerald-600 hover:bg-emerald-700 border border-emerald-600'
-                  : 'text-slate-700 bg-white border border-slate-300 hover:bg-slate-50'
-              }`}
-              title={`Tải bản PDF ${displayCode}`}
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>{isExportingPdf ? 'Đang xuất...' : 'Tải PDF'}</span>
-            </button>
+            {canShowPdfButton && (
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
+                disabled={isExportingPdf}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors disabled:opacity-50 shadow-sm cursor-pointer whitespace-nowrap shrink-0 ${
+                  isCurrentFormApproved
+                    ? 'text-white bg-emerald-600 hover:bg-emerald-700 border border-emerald-600'
+                    : 'text-slate-700 bg-white border border-slate-300 hover:bg-slate-50'
+                }`}
+                title={`Tải bản PDF ${displayCode}`}
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>{isExportingPdf ? 'Đang xuất...' : 'Tải PDF'}</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={handleDownload}
-              disabled={isExporting}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors disabled:opacity-50 shadow-sm cursor-pointer whitespace-nowrap shrink-0"
-              title={`Tải bản DOCX ${displayCode}`}
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>{isExporting ? 'Đang xuất...' : 'Tải DOCX'}</span>
-            </button>
+            {canShowDocxButton && (
+              <button
+                type="button"
+                onClick={handleDownload}
+                disabled={isExporting}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors disabled:opacity-50 shadow-sm cursor-pointer whitespace-nowrap shrink-0"
+                title={`Tải bản DOCX ${displayCode}`}
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>{isExporting ? 'Đang xuất...' : 'Tải DOCX'}</span>
+              </button>
+            )}
           </div>
         </div>
       )}
 
-      {/* A4 Paper Viewport */}
+      {/* A4 Paper Viewport (20/15/20/30mm chuẩn Phụ lục I NĐ 30/2020/NĐ-CP) */}
       <div className="flex-1 overflow-auto p-6 flex justify-center items-start bg-slate-200/70">
         <div
           style={{
@@ -1049,9 +1235,11 @@ export const WordDocumentPreview: React.FC<WordDocumentPreviewProps> = ({
             padding: '20mm 15mm 20mm 30mm',
             boxShadow: '0 8px 30px rgba(0,0,0,0.12), 0 2px 8px rgba(0,0,0,0.06)',
           }}
-          className="bg-white border border-slate-300 relative print:m-0 print:border-none print:shadow-none"
+          className="doc-page-a4 bg-white border border-slate-300 relative print:m-0 print:border-none print:shadow-none"
         >
-          {isMau2a ? (
+          {isGenericCustomDoc ? (
+            <GenericDocPreview dossier={dossier} template={template} />
+          ) : isMau2a ? (
             <Mau2aKHCGCN dossier={dossier} />
           ) : (
             <Mau1aTTCGCN dossier={dossier} />

@@ -2,17 +2,25 @@ import fs from 'node:fs';
 import { dossierService } from '../services/dossierService.js';
 import { ApiResponse } from '../dtos/apiResponse.js';
 import { cleanupGarbageData } from '../utils/cleanupGarbageData.js';
-import { requireAdmin } from '../middlewares/authMiddleware.js';
-import { ownsDossier } from '../middlewares/dossierAccess.js';
+import { canViewInstitutionalDossiers, canReviewDossier, canIssueAndArchiveDossier } from '../middlewares/authMiddleware.js';
+import { ownsDossier, isDepartmentHeadForDossier } from '../middlewares/dossierAccess.js';
 import { canAccessUpload } from '../middlewares/fileAccess.js';
 
 export const dossierController = {
-  // GET /api/dossiers & GET /api/applications
+  // GET /api/dossiers & GET /api/applications (Hỗ trợ lọc quyền & phân trang trực tiếp tại SQL)
   async getAll(req, res) {
     try {
-      const all = await dossierService.getAll();
-      const dossiers = req.user.role === 'ADMIN' ? all : all.filter(dossier => ownsDossier(req.user,dossier));
-      return ApiResponse.success(dossiers, 'Lấy danh sách hồ sơ thành công').send(res);
+      const page = req.query.page !== undefined ? Number(req.query.page) : null;
+      const limit = req.query.limit !== undefined ? Number(req.query.limit) : null;
+      const result = await dossierService.getAccessible({
+        user: req.user,
+        isInstitutionalStaff: canViewInstitutionalDossiers(req.user),
+        status: req.query.status || null,
+        search: req.query.search || null,
+        page,
+        limit,
+      });
+      return ApiResponse.success(result, 'Lấy danh sách hồ sơ thành công').send(res);
     } catch (err) {
       return ApiResponse.error(err.message, err.statusCode || 500).send(res);
     }
@@ -67,8 +75,8 @@ export const dossierController = {
           formData: payloadForm,
           formData1a: formData1a || form_data_1a,
           formData2a: formData2a || form_data_2a,
-          status_1a: req.user.role === 'ADMIN' ? status_1a : 'PENDING',
-          status_2a: req.user.role === 'ADMIN' ? status_2a : 'PENDING',
+          status_1a: canReviewDossier(req.user) ? status_1a : 'PENDING',
+          status_2a: canReviewDossier(req.user) ? status_2a : 'PENDING',
           ten_de_tai,
           truong_don_vi,
           signature_config: signature_config || signatureConfig,
@@ -79,7 +87,9 @@ export const dossierController = {
 
       return ApiResponse.success(
         created,
-        'Gửi đơn thành công (SUBMITTED - Phiên bản v1). Đã sinh đồng bộ bộ file Word và PDF v1.',
+        created.status === 'DRAFT'
+          ? 'Đã lưu bản nháp hồ sơ thành công.'
+          : 'Gửi đơn thành công (SUBMITTED - Phiên bản v1). Đã sinh đồng bộ bộ file Word và PDF v1.',
         201
       ).send(res);
     } catch (err) {
@@ -244,40 +254,110 @@ export const dossierController = {
     }
   },
 
-  // PUT /api/applications/:id (Cập nhật các trường dữ liệu như status_1a, status_2a, signature_config hoặc nộp lại form)
+  // POST /api/applications/:id/resubmit-file — Thầy/Cô tải trực tiếp tệp Word/PDF đã tự sửa lên để nộp lại
+  async resubmitWithFiles(req, res) {
+    const files = Array.isArray(req.files) ? req.files : req.file ? [req.file] : [];
+    const cleanupUploadedFiles = () => {
+      for (const file of files) {
+        if (file?.path) {
+          try {
+            fs.rmSync(file.path, { force: true });
+          } catch {}
+        }
+      }
+    };
+    try {
+      const { id } = req.params;
+      const role = String(req.user?.role || '').trim().toUpperCase();
+      const isOwner = req.dossier ? ownsDossier(req.user, req.dossier) : false;
+      const isDeptHead = req.dossier ? isDepartmentHeadForDossier(req.user, req.dossier) : false;
+      if (!isOwner && !isDeptHead && role !== 'ADMIN') {
+        cleanupUploadedFiles();
+        return ApiResponse.error('Bạn không có quyền nộp lại tệp chỉnh sửa cho hồ sơ này.', 403).send(res);
+      }
+      if (files.length === 0) {
+        return ApiResponse.error('Vui lòng chọn ít nhất 01 tệp Word (.docx) hoặc PDF (.pdf) đã chỉnh sửa.', 400).send(res);
+      }
+      const targetForm = req.body?.targetForm || req.body?.target_form || null;
+      const note = req.body?.note ? String(req.body.note).trim() : '';
+      const updated = await dossierService.resubmitWithFiles(id, files, req.user, {
+        targetForm,
+        note,
+      });
+      return ApiResponse.success(
+        updated,
+        `Đã tải lên tệp chỉnh sửa và nộp lại hồ sơ thành công (Phiên bản v${updated.current_version}).`
+      ).send(res);
+    } catch (err) {
+      cleanupUploadedFiles();
+      return ApiResponse.error(err.message, err.statusCode || err.status || 500).send(res);
+    }
+  },
+
+  // PUT /api/applications/:id (Cập nhật các trường dữ liệu theo phân tách nhiệm vụ SoD)
   async updateFormData(req, res) {
     try {
       const { id } = req.params;
       const body = req.body || {};
-      const userFields = ['formData','form_data','formData1a','form_data_1a','formData2a','form_data_2a','target_form','rejected_target','ten_de_tai','truong_don_vi','user'];
-      if (req.user.role !== 'ADMIN' && Object.keys(body).some(key => !userFields.includes(key))) return ApiResponse.error('Bạn không có quyền thay đổi các trường này.',403).send(res);
+      const keys = Object.keys(body);
+      const userFields = new Set([
+        'formData', 'form_data', 'formData1a', 'form_data_1a', 'formData2a', 'form_data_2a',
+        'target_form', 'rejected_target', 'ten_de_tai', 'truong_don_vi', 'user', 'isDraftSave',
+      ]);
+      const reviewerFields = new Set([
+        'status', 'status_1a', 'status_2a', 'signature_config', 'signatureConfig',
+        'revision_note', 'revisionNote', 'review_notes', 'reviewNotes', 'note',
+        'khcn_signed', 'khtc_signed', 'version_type', 'is_official_locked', 'updatedAt',
+      ]);
+      const clericalFields = new Set([
+        'decision_number', 'decisionNumber', 'decision_date', 'decisionDate',
+        'bgh_signed', 'organ_id', 'file_catalog_id', 'file_code', 'retention_period',
+        'security_level', 'priority_level', 'autograph_note',
+      ]);
+
+      const canReview = canReviewDossier(req.user);
+      const canClerical = canIssueAndArchiveDossier(req.user);
+      const isOwner = req.dossier ? ownsDossier(req.user, req.dossier) : false;
+
+      if (body.isDraftSave) {
+        if (!isOwner && !canReview) {
+          return ApiResponse.error('Bạn không có quyền cập nhật bản nháp hồ sơ này.', 403).send(res);
+        }
+        const updated = await dossierService.saveDraftUpdate(id, body, req.user);
+        return ApiResponse.success(updated, 'Đã cập nhật bản nháp hồ sơ thành công.').send(res);
+      }
+
       const { formData, form_data } = body;
       if (formData || form_data) {
+        if (!isOwner && !canReview) {
+          return ApiResponse.error('Bạn không có quyền chỉnh sửa biểu mẫu của hồ sơ này.', 403).send(res);
+        }
+        if (keys.some((k) => !userFields.has(k))) {
+          return ApiResponse.error('Yêu cầu chỉnh sửa biểu mẫu chứa trường không được phép.', 403).send(res);
+        }
         return dossierController.resubmit(req, res);
       }
 
-      const adminProtectedFields = [
-        'status',
-        'status_1a',
-        'status_2a',
-        'signature_config',
-        'signatureConfig',
-        'decision_number',
-        'decisionNumber',
-        'bgh_signed',
-        'khcn_signed',
-        'khtc_signed',
-      ];
-      const touchesAdminField = adminProtectedFields.some((k) => body[k] !== undefined);
-      if (touchesAdminField) {
-        let allowed = false;
-        requireAdmin(req, res, () => {
-          allowed = true;
-        });
-        if (!allowed) return;
+      const allowedFields = new Set();
+      if (canReview) {
+        for (const f of reviewerFields) allowedFields.add(f);
+      }
+      if (canClerical) {
+        for (const f of clericalFields) allowedFields.add(f);
+      }
+      if (allowedFields.size === 0 || keys.some((k) => !allowedFields.has(k))) {
+        return ApiResponse.error(
+          'Vai trò của bạn không được phép thay đổi một hoặc nhiều trường dữ liệu trong yêu cầu này (Phân tách nhiệm vụ SoD).',
+          403
+        ).send(res);
       }
 
-      const updated = await dossierService.updateFields(id, body, req.user);
+      const filteredBody = {};
+      for (const k of keys) {
+        if (allowedFields.has(k)) filteredBody[k] = body[k];
+      }
+
+      const updated = await dossierService.updateFields(id, filteredBody, req.user);
       return ApiResponse.success(updated, 'Cập nhật thông tin hồ sơ thành công').send(res);
     } catch (err) {
       return ApiResponse.error(err.message, err.statusCode || 500).send(res);
@@ -347,7 +427,7 @@ export const dossierController = {
     try {
       const { id } = req.params;
       let facultySignedPdfUrl = req.body.facultySignedPdfUrl;
-      if (facultySignedPdfUrl && !(await canAccessUpload(req.user,facultySignedPdfUrl))) return ApiResponse.error('Tệp chưa được tải lên hoặc không thuộc quyền truy cập.',400).send(res);
+      if (facultySignedPdfUrl && !(await canAccessUpload(req.user, facultySignedPdfUrl))) return ApiResponse.error('Tệp chưa được tải lên hoặc không thuộc quyền truy cập.', 400).send(res);
       let evidenceFiles = [];
 
       if (req.body.evidenceFiles) {
@@ -361,7 +441,7 @@ export const dossierController = {
         }
       }
 
-      for (const item of evidenceFiles) { if (!item.url || !(await canAccessUpload(req.user,item.url))) return ApiResponse.error('Tệp minh chứng không hợp lệ.',400).send(res); }
+      for (const item of evidenceFiles) { if (!item.url || !(await canAccessUpload(req.user, item.url))) return ApiResponse.error('Tệp minh chứng không hợp lệ.', 400).send(res); }
       if (req.files && Array.isArray(req.files) && req.files.length > 0) {
         for (const file of req.files) {
           const isPdf = file.mimetype === 'application/pdf';
@@ -373,11 +453,10 @@ export const dossierController = {
             facultySignedPdfUrl = fileUrl;
           }
           evidenceFiles.push({
-              name: file.originalname,
-              url: fileUrl,
-              size: `${(file.size / 1024).toFixed(1)} KB`,
-              path: file.path,
-            });
+            name: file.originalname,
+            url: fileUrl,
+            size: `${(file.size / 1024).toFixed(1)} KB`,
+          });
         }
       }
 
@@ -430,27 +509,68 @@ export const dossierController = {
 
   // BƯỚC 6: PATCH /api/applications/:id/confirm-signed (Hiệu trưởng Đã ký & Lưu trữ - SIGNED_ARCHIVED)
   async confirmSigned(req, res) {
+    const uploadedAll = [
+      ...(req.file ? [req.file] : []),
+      ...(Array.isArray(req.files) ? req.files : Object.values(req.files || {}).flat()),
+    ];
+    const cleanupUploaded = () => {
+      for (const f of uploadedAll) {
+        if (f?.path) {
+          try { fs.rmSync(f.path, { force: true }); } catch {}
+        }
+      }
+    };
     try {
       const { id } = req.params;
       let finalPdfUrl = req.body?.finalPdfUrl;
       let finalPdfPath;
-      if (finalPdfUrl && !(await canAccessUpload(req.user,finalPdfUrl))) return ApiResponse.error('Tệp không hợp lệ.',400).send(res);
+      if (finalPdfUrl && !(await canAccessUpload(req.user, finalPdfUrl))) {
+        cleanupUploaded();
+        return ApiResponse.error('Tệp không hợp lệ.', 400).send(res);
+      }
       const decisionNumber = req.body?.decisionNumber;
       const decisionDate = req.body?.decisionDate;
 
-      if (req.file) {
-        finalPdfUrl = `/uploads/pdf/${req.file.filename}`;
-        finalPdfPath = req.file.path;
-      } else if (req.files && req.files.length > 0) {
-        finalPdfUrl = `/uploads/pdf/${req.files[0].filename}`;
-        finalPdfPath = req.files[0].path;
+      const decodeUploadName = (f) => {
+        const raw = f?.originalname || f?.filename || 'signed.pdf';
+        const decoded = Buffer.from(raw, 'latin1').toString('utf8');
+        return /[\uFFFD]/.test(decoded) ? raw : decoded;
+      };
+      const toFileMeta = (f) =>
+        f
+          ? {
+              url: `/uploads/pdf/${f.filename}`,
+              path: f.path,
+              name: decodeUploadName(f),
+              size: `${((f.size || 0) / 1024).toFixed(1)} KB`,
+            }
+          : null;
+
+      const filesByField = req.files && !Array.isArray(req.files) ? req.files : {};
+      const singleFile = req.file || filesByField.file?.[0] || (Array.isArray(req.files) ? req.files[0] : null);
+      const file1aMeta = toFileMeta(filesByField.file1a?.[0] || singleFile);
+      const file2aMeta = toFileMeta(filesByField.file2a?.[0] || null);
+
+      if (file1aMeta) {
+        finalPdfUrl = file1aMeta.url;
+        finalPdfPath = file1aMeta.path;
+      } else if (file2aMeta) {
+        finalPdfUrl = file2aMeta.url;
+        finalPdfPath = file2aMeta.path;
       }
 
       const adminUser = req.user;
 
       const updated = await dossierService.completeDossier(
         id,
-        { decisionNumber, decisionDate, finalPdfUrl, finalPdfPath },
+        {
+          decisionNumber,
+          decisionDate,
+          finalPdfUrl,
+          finalPdfPath,
+          finalFile1a: file1aMeta,
+          finalFile2a: file2aMeta,
+        },
         adminUser
       );
 
@@ -459,7 +579,8 @@ export const dossierController = {
         'Xác nhận "Đã ký và lưu trữ" (SIGNED_ARCHIVED) thành công. Hệ thống đã khóa hồ sơ lưu trữ và ghi nhận thông báo email kèm file PDF đã ký cuối cùng cho Thầy/Cô.'
       ).send(res);
     } catch (err) {
-      return ApiResponse.error(err.message, err.statusCode || 500).send(res);
+      cleanupUploaded();
+      return ApiResponse.error(err.message, err.statusCode || err.status || 500).send(res);
     }
   },
 
@@ -472,21 +593,35 @@ export const dossierController = {
     try {
       const { id } = req.params;
       const pdfRes = await dossierService.exportPdf(id, req.body || {});
-      return res.download(pdfRes.filePath,pdfRes.fileName,error=>{if(pdfRes.temporary)fs.rmSync(pdfRes.filePath,{force:true});if(error&&!res.headersSent)res.status(500).end();});
+      return res.download(pdfRes.filePath, pdfRes.fileName, error => { if (pdfRes.temporary) fs.rmSync(pdfRes.filePath, { force: true }); if (error && !res.headersSent) res.status(500).end(); });
     } catch (err) {
       return ApiResponse.error(err.message, err.statusCode || 500).send(res);
     }
   },
 
-  async rollback(req,res) {
-    try { return ApiResponse.success(await dossierService.rollbackVersion(req.params.id,Number(req.body.targetVersionNumber),req.user),'Đã phục hồi dữ liệu từ phiên bản đã chọn.').send(res); }
-    catch(error){return ApiResponse.error(error.message,400).send(res);}
+  // POST /api/applications/:id/revision-file-pdf — Tải bản PDF của tệp chỉnh sửa Giảng viên đã tải lên
+  async revisionFilePdf(req, res) {
+    try {
+      const fileUrl = String(req.body?.url || req.query?.url || '');
+      if (!fileUrl) return ApiResponse.error('Thiếu đường dẫn tệp.', 400).send(res);
+      const result = await dossierService.getRevisionFilePdf(req.params.id, fileUrl);
+      return res.download(result.filePath, result.fileName, (error) => {
+        if (error && !res.headersSent) res.status(500).end();
+      });
+    } catch (err) {
+      return ApiResponse.error(err.message, err.statusCode || 500).send(res);
+    }
+  },
+
+  async rollback(req, res) {
+    try { return ApiResponse.success(await dossierService.rollbackVersion(req.params.id, Number(req.body.targetVersionNumber), req.user), 'Đã phục hồi dữ liệu từ phiên bản đã chọn.').send(res); }
+    catch (error) { return ApiResponse.error(error.message, 400).send(res); }
   },
 
   // POST /api/applications/cleanup-garbage
   async cleanupGarbage(req, res) {
     try {
-      const report = await cleanupGarbageData({apply:req.body?.apply === true});
+      const report = await cleanupGarbageData({ apply: req.body?.apply === true });
       return ApiResponse.success(
         report,
         `Dọn dẹp hoàn tất: Đã xóa ${report.removedDbRecords} bản ghi rác và ${report.removedOrphanFiles} file mồ côi.`

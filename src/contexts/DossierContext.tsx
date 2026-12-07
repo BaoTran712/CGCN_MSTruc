@@ -27,7 +27,7 @@ interface DossierContextValue {
   uploadFacultySignature: (
     id: string,
     facultySignedPdfUrl?: string,
-    evidenceFiles?: Array<{ name: string; url: string; size?: string }>,
+    evidenceFiles?: api.EvidenceUpload[],
     user?: User
   ) => Promise<Application>;
   updateSchoolSigning: (
@@ -40,7 +40,7 @@ interface DossierContextValue {
     id: string,
     decisionNumber?: string,
     decisionDate?: string,
-    finalPdfUrl?: string | File,
+    finalPdfUrl?: api.FinalSignedUploadInput,
     adminUser?: User
   ) => Promise<Application>;
 }
@@ -81,18 +81,34 @@ export const DossierProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     reloadAll();
     if (!currentUser) return;
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        const generation = requestGeneration.current;
-        api.getAllApplications().then((loadedApps) => {
-          if (generation === requestGeneration.current && Array.isArray(loadedApps)) {
-            setDossiers(loadedApps);
-            setLoadError(null);
-          }
-        }).catch((error) => { if (generation === requestGeneration.current) setLoadError(error.message); });
+
+    const refreshQuietly = () => {
+      if (document.visibilityState !== 'visible' || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        return;
       }
-    }, 15000);
-    return () => { ++requestGeneration.current; window.clearInterval(intervalId); };
+      const generation = requestGeneration.current;
+      api.getAllApplications().then((loadedApps) => {
+        if (generation === requestGeneration.current && Array.isArray(loadedApps)) {
+          setDossiers(loadedApps);
+          setLoadError(null);
+        }
+      }).catch((error) => {
+        if (generation === requestGeneration.current) setLoadError(error.message);
+      });
+    };
+
+    // Thay vòng polling 15 giây dày đặc bằng làm mới khi quay lại tab + đồng bộ nhẹ mỗi 60 giây khi đang hoạt động
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refreshQuietly();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    const intervalId = window.setInterval(refreshQuietly, 60000);
+
+    return () => {
+      ++requestGeneration.current;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.clearInterval(intervalId);
+    };
   }, [reloadAll]);
 
   const upsertInState = useCallback((updated: Application, fallbackId?: string) => {
@@ -165,7 +181,7 @@ export const DossierProvider: React.FC<{ children: React.ReactNode }> = ({ child
     async (
       id: string,
       facultySignedPdfUrl?: string,
-      evidenceFiles?: Array<{ name: string; url: string; size?: string }>,
+      evidenceFiles?: api.EvidenceUpload[],
       user?: User
     ): Promise<Application> => {
       const updated = await api.uploadFacultySignature(id, facultySignedPdfUrl, evidenceFiles, user);
@@ -193,7 +209,7 @@ export const DossierProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id: string,
       decisionNumber?: string,
       decisionDate?: string,
-    finalPdfUrl?: string | File,
+      finalPdfUrl?: api.FinalSignedUploadInput,
       adminUser?: User
     ): Promise<Application> => {
       const updated = await api.completeDossier(id, decisionNumber, decisionDate, finalPdfUrl, adminUser);
@@ -231,8 +247,26 @@ export const DossierProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const myDossierCount = useMemo(
-    () => dossiers.filter((d) => normalizeStatus(d.status) !== 'SIGNED_ARCHIVED').length,
-    [dossiers]
+    () =>
+      dossiers.filter((d) => {
+        if (normalizeStatus(d.status) === 'SIGNED_ARCHIVED') return false;
+        const userEmail = (currentUser?.email || '').trim().toLowerCase();
+        const creatorEmail = (
+          d.createdBy?.email ||
+          (d as any).applicant_email ||
+          (d as any).applicantEmail ||
+          ''
+        )
+          .trim()
+          .toLowerCase();
+        const userId = currentUser?.id;
+        const creatorId = d.createdBy?.id || (d as any).user_id;
+        return (
+          (userEmail && creatorEmail && userEmail === creatorEmail) ||
+          (userId && creatorId && userId === creatorId)
+        );
+      }).length,
+    [dossiers, currentUser?.id, currentUser?.email]
   );
 
   const value = useMemo(

@@ -1,8 +1,19 @@
 import './env.js';
+import fs from 'node:fs';
 import mysql from 'mysql2/promise';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { assertSchema } from './schema.js';
+
+const sslConfig =
+  process.env.DB_SSL === 'true'
+    ? {
+        rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false',
+        ...(process.env.DB_SSL_CA && fs.existsSync(process.env.DB_SSL_CA)
+          ? { ca: fs.readFileSync(process.env.DB_SSL_CA, 'utf8') }
+          : {}),
+      }
+    : undefined;
 
 export const dbConfig = {
   host: process.env.DB_HOST || 'localhost',
@@ -17,6 +28,7 @@ export const dbConfig = {
   timezone: 'Z',
   charset: 'utf8mb4',
   enableKeepAlive: true,
+  ...(sslConfig ? { ssl: sslConfig } : {}),
 };
 export const pool = mysql.createPool(dbConfig);
 pool.on('connection', connection => connection.query("SET time_zone = '+00:00'"));

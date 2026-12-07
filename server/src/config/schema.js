@@ -34,7 +34,7 @@ export async function assertSchema(connection, { checkVersion = true } = {}) {
     throw error;
   }
   if (checkVersion) {
-    const [versions] = await connection.query("SELECT version FROM schema_migrations WHERE version='20261116_production_storage'");
-    if (!versions.length) { const error = new Error('Migration chưa hoàn tất. Chạy npm run db:migrate.'); error.code='SCHEMA_NOT_READY'; throw error; }
+    const [versions] = await connection.query("SELECT version FROM schema_migrations WHERE version='20261208_compliance_hardening_sprint6'");
+    if (!versions.length) { const error = new Error('Migration chuẩn hóa tuân thủ & bảo mật chưa hoàn tất. Chạy npm run db:migrate.'); error.code='SCHEMA_NOT_READY'; throw error; }
   }
 }

@@ -47,9 +47,14 @@ for(const template of officialTemplates.filter(item=>!item.key.endsWith('a'))){
    assert.equal(renderData.ds_danh_gia_rui_ro[0].phan_loai,'Trung bình');
    if(template.key!=='2c')assert.match(xml,/Khai mạc/);
   }
-  // The renderer must retain the template's A4 page size and margins.
+  // The renderer must enforce A4 page size and Decree 30/2020/NĐ-CP margins (20/15/20/30mm).
   const sourceXml=new PizZip(fs.readFileSync(serverFile)).file('word/document.xml').asText();
-  for(const tag of ['pgSz','pgMar'])assert.equal(xml.match(new RegExp(`<w:${tag}[^>]*>`))[0],sourceXml.match(new RegExp(`<w:${tag}[^>]*>`))[0]);
+  assert.equal(xml.match(/<w:pgSz[^>]*>/)[0],sourceXml.match(/<w:pgSz[^>]*>/)[0]);
+  const pgMarTag=xml.match(/<w:pgMar[^>]*>/)[0];
+  assert.match(pgMarTag,/w:top="1134"/);
+  assert.match(pgMarTag,/w:right="850"/);
+  assert.match(pgMarTag,/w:bottom="1134"/);
+  assert.match(pgMarTag,/w:left="1701"/);
  });
 }
 

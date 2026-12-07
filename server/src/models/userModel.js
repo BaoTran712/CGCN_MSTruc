@@ -10,8 +10,12 @@ export class UserModel {
     title = 'Cán bộ / Giảng viên',
     department = 'Trường Đại học Y Dược Cần Thơ',
     departmentId = null,
+    departmentHead = '',
+    officialEmail = '',
     phone = '',
     avatar = '',
+    hasPassword = undefined,
+    anonymizedAt = null,
     createdAt = null,
     updatedAt = null,
   }) {
@@ -22,8 +26,12 @@ export class UserModel {
     this.title = title;
     this.department = department;
     this.departmentId = departmentId;
+    this.departmentHead = departmentHead;
+    this.officialEmail = officialEmail;
     this.phone = phone;
     this.avatar = avatar;
+    this.hasPassword = hasPassword;
+    this.anonymizedAt = anonymizedAt;
     this.createdAt = createdAt;
     this.updatedAt = updatedAt;
   }
@@ -41,8 +49,12 @@ export class UserModel {
       title: row.title,
       department: row.department,
       departmentId: row.department_id,
+      departmentHead: row.department_head || '',
+      officialEmail: row.official_email || '',
       phone: row.phone,
       avatar: row.avatar,
+      hasPassword: row.has_password !== undefined ? Boolean(row.has_password) : undefined,
+      anonymizedAt: row.anonymized_at || null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     });
@@ -60,8 +72,11 @@ export class UserModel {
       title: this.title,
       department: this.department,
       departmentId: this.departmentId,
+      departmentHead: this.departmentHead,
+      officialEmail: this.officialEmail,
       phone: this.phone,
       avatar: this.avatar,
+      ...(this.hasPassword !== undefined ? { hasPassword: this.hasPassword } : {}),
     };
   }
 }

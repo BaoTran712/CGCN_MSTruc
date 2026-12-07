@@ -36,7 +36,12 @@ export const templateRepository = {
   async save(tmpl) {
     const id = tmpl.id || `tmpl_${Date.now()}`;
 
-    const fieldsConfig = typeof tmpl.fields === 'object' ? JSON.stringify(tmpl.fields) : (tmpl.fields_config || null);
+    const hasBundle = Array.isArray(tmpl.bundleFiles) && tmpl.bundleFiles.length > 0;
+    const fieldsConfig = hasBundle
+      ? JSON.stringify({ fields: tmpl.fields || [], bundleFiles: tmpl.bundleFiles })
+      : typeof tmpl.fields === 'object'
+      ? JSON.stringify(tmpl.fields)
+      : tmpl.fields_config || null;
     try {
       await query(`
         INSERT INTO document_templates (id, code, title, category, description, version, file_name, fields_config, is_active)
@@ -60,7 +65,13 @@ export const templateRepository = {
         fieldsConfig,
         tmpl.active !== undefined ? (tmpl.active ? 1 : 0) : 1,
       ]);
-      return this.findById(id);
+      const saved = (await this.findById(id)) || (await this.findById(tmpl.code || id));
+      return saved;
     } catch (error) { throw error; }
+  },
+
+  async softDelete(id) {
+    await query('UPDATE document_templates SET is_active = 0 WHERE id = ?', [id]);
+    return true;
   },
 };

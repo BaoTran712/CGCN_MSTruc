@@ -13,28 +13,34 @@ interface ToastProps {
 export const Toast: React.FC<ToastProps> = ({ message }) => {
   if (!message) return null;
 
-  const renderIcon = () => {
-    switch (message.type) {
-      case 'error':
-        return <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />;
-      case 'warning':
-        return <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />;
-      case 'info':
-        return <Info className="w-4 h-4 text-sky-400 shrink-0" />;
-      case 'success':
-      default:
-        return <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />;
-    }
-  };
+  const tone = message.type || 'success';
+  const styleMap = {
+    error: {
+      box: 'bg-white text-rose-900 border-rose-300 border-l-4 border-l-rose-600',
+      icon: <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />,
+    },
+    warning: {
+      box: 'bg-white text-amber-900 border-amber-300 border-l-4 border-l-amber-500',
+      icon: <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />,
+    },
+    info: {
+      box: 'bg-white text-slate-800 border-blue-200 border-l-4 border-l-[#0F4C81]',
+      icon: <Info className="w-4 h-4 text-[#0F4C81] shrink-0" />,
+    },
+    success: {
+      box: 'bg-white text-slate-900 border-emerald-200 border-l-4 border-l-emerald-600',
+      icon: <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />,
+    },
+  }[tone];
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-2.5 bg-slate-900 text-white rounded-lg shadow-lg border border-slate-800 animate-in fade-in slide-in-from-bottom-5 duration-200 text-xs"
+      className={`fixed bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 max-w-md flex items-start gap-2.5 px-4 py-3 rounded-lg shadow-lg border animate-in fade-in slide-in-from-bottom-4 duration-200 text-xs font-medium ${styleMap.box}`}
     >
-      {renderIcon()}
-      <span>{message.text}</span>
+      <span className="mt-0.5 shrink-0">{styleMap.icon}</span>
+      <span className="leading-relaxed break-words">{message.text}</span>
     </div>
   );
 };
