@@ -4,6 +4,7 @@ COPY package*.json ./
 RUN npm ci --ignore-scripts
 COPY index.html vite.config.ts tsconfig.json ./
 COPY src ./src
+COPY shared ./shared
 COPY templateCatalog.js ./templateCatalog.js
 COPY additionalTemplateData.js ./additionalTemplateData.js
 COPY public ./public
@@ -21,6 +22,7 @@ RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 WORKDIR /app
 COPY --from=build /app/dist ./dist
 COPY server/src ./server/src
+COPY shared ./shared
 COPY server/scripts ./server/scripts
 COPY server/templates ./server/templates
 COPY server/schema.sql ./server/schema.sql

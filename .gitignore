@@ -9,6 +9,8 @@ coverage/
 server/.env*
 !server/.env.example
 backups/
+backups.zip
+docker-release-*
 .local/
 server/uploads/
 server/ctump_docugov_backup.sql

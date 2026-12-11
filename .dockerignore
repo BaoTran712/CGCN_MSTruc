@@ -3,9 +3,15 @@ server/node_modules
 dist
 .git
 backups
+backups.zip
+docker-release-*
+*.backup.sql
+*.log
 .local
 .env*
 server/.env*
 server/uploads
 server/ctump_docugov_backup.sql
 docs
+file cap nhat them
+file them
